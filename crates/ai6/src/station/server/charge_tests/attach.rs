@@ -807,3 +807,277 @@ async fn a_message_kept_while_no_station_ran_is_the_persons_own_turn_and_is_reme
     assert!(his.frames.is_empty(), "{:?}", his.frames);
     charges::close_all(&state).await;
 }
+
+/// A station whose charge holds a Run on the stand-in that takes words mid-turn as `how` says.
+async fn steering(root: &Path, tag: &str, how: &'static str) -> DaemonState {
+    STEERED.lock().unwrap().insert(key(tag), how);
+    let state = station_with(
+        root,
+        tag,
+        "test",
+        "",
+        "",
+        &Extra {
+            handler: "mock-charge-steer",
+            ..Extra::default()
+        },
+    );
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "first");
+    tend_until(&state, "its first turn", || turns(&state, tag) == 1).await;
+    state
+}
+
+/// Waits until the stand-in was given a text holding `words`.
+fn given(tag: &str, words: &str) {
+    tokio::task::block_in_place(|| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !calls(&key(tag))
+            .iter()
+            .any(|call| call.text.contains(words))
+        {
+            assert!(Instant::now() < deadline, "never given {words:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+}
+
+/// How the stand-in was given each text holding `words`.
+fn hows(tag: &str, words: &str) -> Vec<(&'static str, String)> {
+    calls(&key(tag))
+        .into_iter()
+        .filter(|call| call.text.contains(words))
+        .map(|call| (call.how, call.text))
+        .collect()
+}
+
+fn marks(frames: &[HubFrame]) -> Vec<String> {
+    frames
+        .iter()
+        .filter_map(|frame| match &frame.event {
+            HubEvent::Event(event) if event.kind.starts_with("message.") => {
+                Some(format!("{} {:?}", event.kind, event.text))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// What `person` reads of the Operation's kept conversation, as (kind, text).
+fn kept(state: &DaemonState, tag: &str, person: &str) -> Vec<(&'static str, String)> {
+    use crate::directorates::registry::ledgers::charge_ledger;
+    let ledger = state
+        .intake
+        .run_ledger(&charge_ledger(&scope(tag)))
+        .unwrap()
+        .expect("the Operation's ledger");
+    ledger
+        .conversation(person, None, Limit::at(20))
+        .unwrap()
+        .frames
+        .iter()
+        .filter_map(|frame| match &frame.event {
+            HubEvent::Prompt(prompt) => Some(("prompt", prompt.text.clone())),
+            HubEvent::Event(event) if event.kind == "text" => {
+                Some(("text", event.text.clone().unwrap_or_default()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_during_a_wake_joins_its_turn_and_is_given_once() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "steer1";
+    let state = steering(root.path(), tag, "take").await;
+    let hub: Arc<dyn RunHub> = state.hub.clone();
+    let attachment = hub.attach(&target(tag), "c1", "alice", None).unwrap();
+    control(&state, tag, "hold-wake");
+    tend_until(&state, "the wake to begin", || {
+        calls(&key(tag))
+            .iter()
+            .any(|call| call.text.contains("hold-wake"))
+    })
+    .await;
+    hub.prompt(&target(tag), "c1", "alice", "and G-2?").unwrap();
+    let seen = read_until(&attachment.live, "the wake to end", |frame| {
+        turn_end_by(frame, "station")
+    });
+    assert_eq!(
+        marks(&seen),
+        [
+            "message.waiting Some(\"and G-2?\")",
+            "message.read Some(\"and G-2?\")"
+        ],
+        "{seen:?}"
+    );
+    logged_prompt(&state, tag, "alice prompted it").await;
+    tend_for(&state, 10).await;
+    assert_eq!(
+        hows(tag, "and G-2?"),
+        [(
+            "steer",
+            "alice wrote while you work:\n\nand G-2?".to_owned()
+        )]
+    );
+    assert!(record(&state, tag).controls.is_empty());
+    assert_eq!(
+        kept(&state, tag, "alice"),
+        [
+            ("prompt", "and G-2?".to_owned()),
+            ("text", "read it".to_owned())
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_during_another_persons_turn_is_the_next_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "steer2";
+    let state = steering(root.path(), tag, "keep").await;
+    let hub: Arc<dyn RunHub> = state.hub.clone();
+    let attachment = hub.attach(&target(tag), "c1", "alice", None).unwrap();
+    hub.prompt(&target(tag), "c1", "alice", "hold").unwrap();
+    given(tag, "hold");
+    // Her own turn takes her words.
+    hub.prompt(&target(tag), "c1", "alice", "and G-1?").unwrap();
+    read_until(
+        &attachment.live,
+        "her message to be read",
+        |frame| matches!(&frame.event, HubEvent::Event(event) if event.kind == "message.read"),
+    );
+    let other = hub.attach(&target(tag), "c2", "bob", None).unwrap();
+    hub.prompt(&target(tag), "c2", "bob", "and G-2?").unwrap();
+    tend_for(&state, 10).await;
+    let told = hows(tag, "and G-2?");
+    assert!(told.is_empty(), "it waits: {told:?}");
+    hub.interrupt(&target(tag), "c1", "alice").unwrap();
+    let seen = read_until(&other.live, "bob's own turn", |frame| {
+        turn_end_by(frame, "bob")
+    });
+    assert_eq!(marks(&seen), Vec::<String>::new(), "{seen:?}");
+    logged_prompt(&state, tag, "bob prompted it").await;
+    assert_eq!(hows(tag, "and G-2?"), [("message", "and G-2?".to_owned())]);
+    assert_eq!(
+        kept(&state, tag, "alice"),
+        [
+            ("prompt", "hold".to_owned()),
+            ("prompt", "and G-1?".to_owned()),
+            ("text", "read it".to_owned())
+        ]
+    );
+    let his = kept(&state, tag, "bob");
+    assert_eq!(his[0], ("prompt", "and G-2?".to_owned()), "{his:?}");
+    assert!(
+        his.iter().all(|(_, text)| text != "read it"),
+        "nothing of alice's turn: {his:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_people_writing_into_a_wake_each_keep_their_own_words() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "steer5";
+    let state = steering(root.path(), tag, "keep").await;
+    let hub: Arc<dyn RunHub> = state.hub.clone();
+    let attachment = hub.attach(&target(tag), "c1", "alice", None).unwrap();
+    let _other = hub.attach(&target(tag), "c2", "bob", None).unwrap();
+    control(&state, tag, "hold-wake");
+    tend_until(&state, "the wake to begin", || {
+        calls(&key(tag))
+            .iter()
+            .any(|call| call.text.contains("hold-wake"))
+    })
+    .await;
+    hub.prompt(&target(tag), "c1", "alice", "and G-1?").unwrap();
+    hub.prompt(&target(tag), "c2", "bob", "and G-2?").unwrap();
+    let mut read = 0;
+    read_until(&attachment.live, "both messages to be read", |frame| {
+        if matches!(&frame.event, HubEvent::Event(event) if event.kind == "message.read") {
+            read += 1;
+        }
+        read == 2
+    });
+    hub.interrupt(&target(tag), "c1", "alice").unwrap();
+    logged_prompt(&state, tag, "bob prompted it").await;
+    for (person, theirs) in [("alice", "and G-1?"), ("bob", "and G-2?")] {
+        let prompts: Vec<String> = kept(&state, tag, person)
+            .into_iter()
+            .filter(|(kind, _)| *kind == "prompt")
+            .map(|(_, text)| text)
+            .collect();
+        assert_eq!(prompts, [theirs], "{person}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_the_turn_did_not_take_is_the_next_turns_and_waits_in_the_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "steer3";
+    let state = steering(root.path(), tag, "drop").await;
+    let hub: Arc<dyn RunHub> = state.hub.clone();
+    let attachment = hub.attach(&target(tag), "c1", "alice", None).unwrap();
+    hub.prompt(&target(tag), "c1", "alice", "hold").unwrap();
+    given(tag, "hold");
+    hub.prompt(&target(tag), "c1", "alice", "and G-2?").unwrap();
+    read_until(&attachment.live, "the first turn to end", |frame| {
+        turn_end_by(frame, "alice")
+    });
+    read_until(&attachment.live, "the message's own turn", |frame| {
+        turn_end_by(frame, "alice")
+    });
+    let told = hows(tag, "and G-2?");
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(told[0].0, "steer");
+    assert_ne!(told[1].0, "steer");
+    assert_eq!(told[1].1, "and G-2?");
+    tend_until(&state, "its control to be taken", || {
+        record(&state, tag).controls.is_empty()
+    })
+    .await;
+    assert_eq!(
+        kept(&state, tag, "alice")
+            .iter()
+            .filter(|(kind, text)| *kind == "prompt" && text == "and G-2?")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_record_says_at_every_moment_whether_a_turn_has_a_message() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "steer4";
+    let state = steering(root.path(), tag, "keep").await;
+    let hub: Arc<dyn RunHub> = state.hub.clone();
+    let attachment = hub.attach(&target(tag), "c1", "alice", None).unwrap();
+    hub.prompt(&target(tag), "c1", "alice", "hold").unwrap();
+    given(tag, "hold");
+    hub.prompt(&target(tag), "c1", "alice", "and G-2?").unwrap();
+    read_until(
+        &attachment.live,
+        "the message to be read",
+        |frame| matches!(&frame.event, HubEvent::Event(event) if event.kind == "message.read"),
+    );
+    // The turn owns it now, as it owns what began it: a Station that stopped here would find a
+    // turn begun and never ended, and give both once more.
+    tend_until(&state, "the record to say so", || {
+        record(&state, tag)
+            .controls
+            .iter()
+            .filter(|control| control.is_taken() && control.turn_at.is_some())
+            .count()
+            == 2
+    })
+    .await;
+    hub.interrupt(&target(tag), "c1", "alice").unwrap();
+    read_until(&attachment.live, "the turn to end", |frame| {
+        turn_end_by(frame, "alice")
+    });
+    tend_until(&state, "both to be taken off", || {
+        record(&state, tag).controls.is_empty()
+    })
+    .await;
+    assert_eq!(hows(tag, "and G-2?").len(), 1);
+}

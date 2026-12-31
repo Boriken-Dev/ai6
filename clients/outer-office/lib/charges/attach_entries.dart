@@ -1,6 +1,12 @@
 import '../assistant/assistant_controller.dart';
 import 'attachment.dart';
 
+/// Whether [frame] only says where a person's message is: written into the running turn, or
+/// read by it. Its text is the message.
+bool marksMessage(AttachFrame frame) =>
+    frame.kind == 'event' &&
+    const {'message.waiting', 'message.read'}.contains(frame.text('kind'));
+
 /// What the attachment's frames are as the chat reads them, oldest first:
 ///
 /// - a `prompt` is a `person` entry, its `from` in the data (`mine` for the reader's own);
@@ -18,14 +24,14 @@ import 'attachment.dart';
 ///
 /// [frames] draws others than the attachment's own. A conversation with a [charge] says in plain
 /// words what a Run's view says of the Run: a wake of the Station's is one line and not the JSON it
-/// is told, and the reader's own coming and going is left out. Those of [next] are the prompts
-/// whose turn comes after the one under way.
+/// is told, and the reader's own coming and going is left out. [notes] says where a prompt of the
+/// reader's is while a turn runs. The events that only say that draw nothing.
 List<AssistantEntry> attachEntries(
   Attachment attachment, {
   Set<String> me = const {},
   Iterable<AttachFrame>? frames,
   bool charge = false,
-  Set<AttachFrame> next = const {},
+  Map<AttachFrame, String> notes = const {},
 }) {
   final entries = <AssistantEntry>[];
   // The pieces of each answer that came in several, by the entry's place, joined once at the end
@@ -37,6 +43,8 @@ List<AssistantEntry> attachEntries(
   // Whether the frame before this one was a `text` event.
   var lastText = false;
   for (final frame in frames ?? attachment.frames) {
+    // Before anything else: one may come between the pieces of an answer.
+    if (marksMessage(frame)) continue;
     final continuing = lastText;
     lastText = false;
     AssistantEntry entry(
@@ -56,7 +64,7 @@ List<AssistantEntry> attachEntries(
           entry('person', frame.text('text'), {
             'from': from,
             'mine': me.contains(from),
-            if (next.contains(frame)) 'note': 'Next, after this turn',
+            'note': ?notes[frame],
           }),
         );
       case 'turn':

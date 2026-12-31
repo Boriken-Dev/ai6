@@ -289,6 +289,24 @@ impl MissionLedger {
         );
     }
 
+    /// Words of the person `from` that reached the turn under way. They are an update of it, as a
+    /// prompt would open another.
+    fn said_by(&mut self, from: &str, text: &str, at: f64) {
+        self.write_split();
+        self.write_line(
+            LineMeta {
+                run: None,
+                from: Some(from),
+                turn: None,
+            },
+            update_line(&MessageChunk {
+                session_update: "user_message_chunk",
+                content: TextContent { kind: "text", text },
+            }),
+            at,
+        );
+    }
+
     /// An event the Run `run` reported.
     pub(super) fn event(&mut self, run: Option<&str>, event: &AgentEvent, at: f64) {
         // Anything the Run does ends the text before it, but what only counts or says it is busy.
@@ -1099,6 +1117,21 @@ impl LedgerBook {
         let owner = Owner::Standing(standing);
         self.record(state, store, &standing.ledger, owner, |ledger| {
             ledger.prompt_of(None, from, text, unix_now());
+        });
+    }
+
+    /// What the person `from` wrote into the turn under way of the standing Run of a charge.
+    pub(super) fn standing_said(
+        &self,
+        state: &DaemonState,
+        standing: &Standing,
+        from: &str,
+        text: &str,
+    ) {
+        let store = state.intake.as_ref();
+        let owner = Owner::Standing(standing);
+        self.record(state, store, &standing.ledger, owner, |ledger| {
+            ledger.said_by(from, text, unix_now());
         });
     }
 

@@ -160,6 +160,14 @@ pub(crate) struct Item {
     error: Lenient<JsonObject<Failure>>,
     #[serde(rename = "aggregatedOutput")]
     aggregated_output: Lenient<String>,
+    /// What a `userMessage` item holds.
+    content: Lenient<Vec<Lenient<JsonObject<Input>>>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Input {
+    text: Lenient<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -205,6 +213,7 @@ impl Counts {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Turn {
+    id: Lenient<String>,
     error: Lenient<JsonObject<Failure>>,
 }
 
@@ -296,6 +305,28 @@ impl Message {
 
     pub(crate) fn item_kind(&self) -> Option<&str> {
         self.item().and_then(|item| item.kind.text())
+    }
+
+    /// The ID of the turn a `turn/started` begins.
+    pub(crate) fn turn_id(&self) -> Option<&str> {
+        self.params()
+            .and_then(|params| params.turn.read())
+            .and_then(|turn| turn.0.id.text())
+    }
+
+    /// The text of a `userMessage` item.
+    pub(crate) fn user_text(&self) -> Option<String> {
+        let item = self
+            .item()
+            .filter(|item| item.kind.text() == Some("userMessage"))?;
+        let said: Vec<&str> = item
+            .content
+            .read()?
+            .iter()
+            .filter_map(Lenient::read)
+            .filter_map(|input| input.0.text.text())
+            .collect();
+        (!said.is_empty()).then(|| said.join("\n"))
     }
 
     /// The text a notification carries: the delta, else the item's.

@@ -13,12 +13,13 @@ use agent_client_protocol::{
     on_receive_notification, on_receive_request,
 };
 use guatiao::library::{Object, ProviderError};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::client::STEER_NOTIFICATION;
 use super::meta::sdk_meta;
 use super::{
     AcpExtras, EVENT_NOTIFICATION, EventNotice, LaunchMeta, ResumeMeta, initialize_reply,
@@ -286,7 +287,28 @@ fn handle_request(
     }
 }
 
+/// The parameters of [`STEER_NOTIFICATION`].
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SteerParams {
+    session_id: String,
+    text: String,
+}
+
 fn handle_notification(inner: &Arc<Inner>, message: &UntypedMessage) {
+    if message.method() == STEER_NOTIFICATION {
+        let Ok(params) = read_params::<SteerParams>(message) else {
+            return;
+        };
+        let Ok(operation) = operation(inner, &params.session_id) else {
+            return;
+        };
+        // In the order they came, and a handler only writes them. One it cannot take says nothing.
+        if let Some(run) = operation.run.lock().ok().and_then(|run| run.clone()) {
+            let _ = run.send_message(AgentMessage { text: params.text });
+        }
+        return;
+    }
     if message.method() != "session/cancel" {
         return;
     }

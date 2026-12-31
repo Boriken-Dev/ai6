@@ -15359,6 +15359,7 @@ pub ai6::directorates::section_00::agent::AgentHandlerSlot::SessionCommands
 pub ai6::directorates::section_00::agent::AgentHandlerSlot::Start
 pub ai6::directorates::section_00::agent::AgentHandlerSlot::StartOptions
 pub ai6::directorates::section_00::agent::AgentHandlerSlot::Stdio
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::TakesMidTurnMessages
 pub ai6::directorates::section_00::agent::AgentHandlerSlot::Usage
 pub ai6::directorates::section_00::agent::AgentHandlerSlot::UsageSupport
 pub ai6::directorates::section_00::agent::AgentHandlerSlot::Weakenings
@@ -15549,6 +15550,7 @@ pub fn ai6::directorates::section_00::agent::AgentHandler::session_commands(&sel
 pub fn ai6::directorates::section_00::agent::AgentHandler::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::section_00::agent::AgentHandler::takes_mid_turn_messages(&self) -> core::result::Result<bool, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>
@@ -15571,6 +15573,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::takes_mid_turn_messages(&self) -> core::result::Result<bool, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>
@@ -15593,6 +15596,7 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::takes_mid_turn_messages(&self) -> core::result::Result<bool, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>
@@ -15615,6 +15619,7 @@ pub fn __W::session_commands(&self) -> core::result::Result<ai6::directorates::s
 pub fn __W::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn __W::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn __W::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
+pub fn __W::takes_mid_turn_messages(&self) -> core::result::Result<bool, guatiao::library::kind::ProviderError>
 pub fn __W::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn __W::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn __W::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>
@@ -15649,6 +15654,7 @@ pub fn ai6::directorates::section_00::agent::AgentHandlerWrapper::session_comman
 pub fn ai6::directorates::section_00::agent::AgentHandlerWrapper::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandlerWrapper::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandlerWrapper::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::section_00::agent::AgentHandlerWrapper::takes_mid_turn_messages(&self) -> core::result::Result<bool, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandlerWrapper::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandlerWrapper::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandlerWrapper::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>
@@ -16219,6 +16225,15 @@ pub const ai6::directorates::section_00::session_command::CLEARED_EVENT: &str
 pub const ai6::directorates::section_00::session_command::COMPACTED_EVENT: &str
 pub const ai6::directorates::section_00::session_command::COMPACT_FAILED_EVENT: &str
 pub const ai6::directorates::section_00::session_command::SESSION_COMMAND_PREFIX: &str
+pub mod ai6::directorates::section_00::steer
+pub struct ai6::directorates::section_00::steer::Steer
+pub ai6::directorates::section_00::steer::Steer::id: alloc::string::String
+pub ai6::directorates::section_00::steer::Steer::text: alloc::string::String
+impl ai6::directorates::section_00::steer::Steer
+pub fn ai6::directorates::section_00::steer::Steer::decode(&str) -> core::option::Option<Self>
+pub fn ai6::directorates::section_00::steer::Steer::encode(&self) -> alloc::string::String
+pub const ai6::directorates::section_00::steer::STEER_PREFIX: &str
+pub const ai6::directorates::section_00::steer::TAKEN_EVENT: &str
 pub mod ai6::directorates::section_00::turn_facts
 pub struct ai6::directorates::section_00::turn_facts::Compaction
 pub ai6::directorates::section_00::turn_facts::Compaction::trigger: core::option::Option<alloc::string::String>
@@ -27137,6 +27152,12 @@ impl ai6::directorates::registry::stops::StationStop
 pub fn ai6::directorates::registry::stops::StationStop::new(impl core::convert::Into<alloc::string::String>, f64, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
 impl core::convert::From<ai6::directorates::registry::stops::StationStop> for ai6::wire::StationStopped
 pub fn ai6::wire::StationStopped::from(ai6::directorates::registry::stops::StationStop) -> Self
+pub struct ai6::Steer
+pub ai6::Steer::id: alloc::string::String
+pub ai6::Steer::text: alloc::string::String
+impl ai6::directorates::section_00::steer::Steer
+pub fn ai6::directorates::section_00::steer::Steer::decode(&str) -> core::option::Option<Self>
+pub fn ai6::directorates::section_00::steer::Steer::encode(&self) -> alloc::string::String
 #[non_exhaustive] pub struct ai6::StewardshipPolicy
 pub ai6::StewardshipPolicy::auto_hold: bool
 pub ai6::StewardshipPolicy::hold_above: core::option::Option<f64>
@@ -27946,6 +27967,8 @@ pub const ai6::SIGN_IN_NEEDED_KIND: &str
 pub const ai6::SLEEPER_BRIEF_SOURCE: &str
 pub const ai6::SOURCE_BRIEF_PREFIX: &str
 pub const ai6::STATION_ACTIONS: &[&str]
+pub const ai6::STEER_PREFIX: &str
+pub const ai6::TAKEN_EVENT: &str
 pub const ai6::TOOL_FAILED_EVENT: &str
 pub const ai6::TURN_FACTS_EVENT: &str
 pub static ai6::CREDENTIAL_VARIABLES: std::sync::lazy_lock::LazyLock<alloc::vec::Vec<alloc::string::String>>
@@ -28062,6 +28085,7 @@ pub fn ai6::AgentHandler::session_commands(&self) -> core::result::Result<ai6::d
 pub fn ai6::AgentHandler::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
+pub fn ai6::AgentHandler::takes_mid_turn_messages(&self) -> core::result::Result<bool, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>
@@ -28084,6 +28108,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::takes_mid_turn_messages(&self) -> core::result::Result<bool, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>
@@ -28106,6 +28131,7 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::takes_mid_turn_messages(&self) -> core::result::Result<bool, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>
@@ -28128,6 +28154,7 @@ pub fn __W::session_commands(&self) -> core::result::Result<ai6::directorates::s
 pub fn __W::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn __W::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn __W::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
+pub fn __W::takes_mid_turn_messages(&self) -> core::result::Result<bool, guatiao::library::kind::ProviderError>
 pub fn __W::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn __W::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn __W::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>
@@ -28162,6 +28189,7 @@ pub fn ai6::AgentHandlerWrapper::session_commands(&self) -> core::result::Result
 pub fn ai6::AgentHandlerWrapper::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandlerWrapper::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandlerWrapper::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
+pub fn ai6::AgentHandlerWrapper::takes_mid_turn_messages(&self) -> core::result::Result<bool, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandlerWrapper::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandlerWrapper::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandlerWrapper::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>

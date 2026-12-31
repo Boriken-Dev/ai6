@@ -383,6 +383,11 @@ impl AgentHandler for CodexHandler {
         Ok(ai6::HarnessStdio::Json)
     }
 
+    /// `turn/steer` adds to the running turn.
+    fn takes_mid_turn_messages(&self) -> Result<bool, ProviderError> {
+        Ok(true)
+    }
+
     /// The app server compacts a thread on request (`thread/compact/start`) and opens another
     /// thread on request (`thread/start`), which is a clear that keeps the process.
     fn session_commands(&self) -> Result<ai6::SessionCommands, ProviderError> {
@@ -1348,6 +1353,16 @@ struct Shared {
     /// The thread's context size as the app server last said it, and what a compaction in
     /// flight started from.
     context: Mutex<Context>,
+    steering: Mutex<Steering>,
+}
+
+/// The running turn and what was steered into it.
+#[derive(Default)]
+struct Steering {
+    /// The turn's ID, as `turn/started` said it; `None` with none running.
+    turn: Option<String>,
+    /// The words no item of the thread holds yet, as (ID, text).
+    waiting: Vec<(String, String)>,
 }
 
 /// What `thread/tokenUsage/updated` says of the thread's context, kept to tell a compaction's
@@ -1403,6 +1418,7 @@ impl Shared {
             link,
             session: Mutex::new(Weak::new()),
             context: Mutex::default(),
+            steering: Mutex::default(),
         }
     }
 
@@ -1456,6 +1472,37 @@ impl Shared {
                 ]
             }
             _ => Vec::new(),
+        }
+    }
+
+    /// Follows the running turn, and reports words steered into it once an item of the thread
+    /// holds them.
+    fn steered(&self, message: &Message) {
+        let Ok(mut steering) = self.steering.lock() else {
+            return;
+        };
+        match message.method() {
+            Some("turn/started") => {
+                steering.turn = message.turn_id().map(str::to_owned);
+            }
+            Some("turn/completed" | "turn/failed") => *steering = Steering::default(),
+            Some("item/started" | "item/completed") => {
+                let Some(said) = message.user_text() else {
+                    return;
+                };
+                if let Some(at) = steering.waiting.iter().position(|(_, text)| *text == said) {
+                    let (id, _) = steering.waiting.remove(at);
+                    self.push(AgentEvent {
+                        kind: ai6::TAKEN_EVENT.to_owned(),
+                        text: Some(id),
+                        data: None,
+                        limit: None,
+                        tools: Vec::new(),
+                        report: None,
+                    });
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1537,6 +1584,7 @@ impl Shared {
             self.trip(&what);
             return false;
         }
+        self.steered(message);
         if message.method() == Some("item/started")
             && let Some(item) = message.item()
             && let Some(id) = item.id()
@@ -2181,6 +2229,31 @@ fn driver_event_for(raw: &Value, hint: Option<&LimitHit>, kinds: &[CodexLimitKin
 }
 
 impl CodexRun {
+    /// Adds `steer` to the running turn (`turn/steer`). Codex refuses it for a turn that has
+    /// ended; nothing is then said of it, and the Station gives it again.
+    fn steer(&self, steer: ai6::Steer) {
+        let turn = {
+            let Ok(mut steering) = self.shared.steering.lock() else {
+                return;
+            };
+            let Some(turn) = steering.turn.clone() else {
+                return;
+            };
+            steering
+                .waiting
+                .push((steer.id.clone(), steer.text.clone()));
+            turn
+        };
+        if self
+            .session
+            .steer(&turn, &[Content::Text(steer.text)])
+            .is_err()
+            && let Ok(mut steering) = self.shared.steering.lock()
+        {
+            steering.waiting.retain(|(id, _)| *id != steer.id);
+        }
+    }
+
     /// A clear: another thread on the same app server, which the session then prompts. What the
     /// old thread was counted at does not carry over. The clear is a turn of its own, ended at
     /// once.
@@ -2217,6 +2290,10 @@ impl AgentSession for CodexRun {
     }
 
     fn send_message(&self, message: AgentMessage) -> Result<(), ProviderError> {
+        if let Some(steer) = ai6::Steer::decode(&message.text) {
+            self.steer(steer);
+            return Ok(());
+        }
         match SessionCommand::parse(&message.text)
             .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?
         {
@@ -2702,3 +2779,61 @@ fn refuse(status: Status, error: impl std::fmt::Display) -> ProviderError {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod steering_tests {
+    use super::*;
+
+    fn line(shared: &Shared, message: &str) {
+        let value: Value = serde_json::from_str(message).unwrap();
+        shared.steered(&read_message(&value));
+    }
+
+    #[test]
+    fn words_are_taken_once_a_user_message_item_of_the_turn_holds_them() {
+        let shared = Shared::new(
+            None,
+            None,
+            false,
+            std::env::temp_dir(),
+            Arc::new(Link::default()),
+            false,
+        );
+        line(
+            &shared,
+            r#"{"method":"turn/started","params":{"turn":{"id":"turn-7"}}}"#,
+        );
+        assert_eq!(
+            shared.steering.lock().unwrap().turn.as_deref(),
+            Some("turn-7")
+        );
+        shared
+            .steering
+            .lock()
+            .unwrap()
+            .waiting
+            .push(("1".to_owned(), "Hit the limit.".to_owned()));
+        // As Codex 0.164.0 writes an input: an item when it starts and again when it is done.
+        for method in ["item/started", "item/completed"] {
+            line(
+                &shared,
+                &format!(
+                    r#"{{"method":"{method}","params":{{"item":{{"type":"userMessage","id":"i","content":[{{"type":"text","text":"Hit the limit."}}]}},"turnId":"turn-7"}}}}"#
+                ),
+            );
+        }
+        let events: Vec<_> = shared
+            .events
+            .lock()
+            .unwrap()
+            .drain(..)
+            .map(|event| (event.kind, event.text))
+            .collect();
+        assert_eq!(
+            events,
+            [(ai6::TAKEN_EVENT.to_owned(), Some("1".to_owned()))]
+        );
+        line(&shared, r#"{"method":"turn/completed","params":{}}"#);
+        assert!(shared.steering.lock().unwrap().turn.is_none());
+    }
+}

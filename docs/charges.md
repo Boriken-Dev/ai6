@@ -454,7 +454,7 @@ person, never the text of a prompt).
 ### A message while no Run is live
 
 A person writes to a charge the same way whether it runs or not. With a live Run the message is a prompt typed
-into it. With none, `POST /v1/user/charges/{scope}/messages` (`{"text"}`) keeps it on the charge's record, and the Station that runs the
+into it, and while a turn runs it may join that turn ([below](#a-prompt-in-the-run)). With none, `POST /v1/user/charges/{scope}/messages` (`{"text"}`) keeps it on the charge's record, and the Station that runs the
 charge now or next takes it as a turn of its own that answers that person, as a prompt is: it does not use up
 the hour's turns and is not told as a note of a wake. It needs `charge.converse` and nothing more, is audited as
 `charge.prompt` without its words, and may be as long as the smaller of the `unex` record's `[attach] prompt_bytes` and
@@ -463,11 +463,14 @@ waits (`blocked`: no Station holds the charge, the lease lapsed, or its Agent ca
 the turn. A charge no Station has ever taken up has nowhere to keep one, and the gateway answers `409`. The words leave the
 charge's record when their turn has ended.
 
+A message kept that way while a turn runs joins it as a prompt does, once the Station's check-in reads it.
+
 `GET /v1/user/charges/{scope}/conversation` is what this person and the charge said to each other, newest page first
 (`conversation_turns` turns a page, `?before=` for the one before), as the frames attaching shows, with their messages
 that wait. It is read from the Run ledger of the charge's Operation, so it is there after the Station restarts and on another
 device, is sealed as that ledger is and ends by `[registry.limits.ledgers]`. It needs `charge.converse`, and holds the turns this person
-began: never another person's, and no wake. M's charge and a Station's belong to no Operation and keep no ledger; their
+began and, of a wake they wrote into, their words and what followed: never another person's
+words. M's charge and a Station's belong to no Operation and keep no ledger; their
 conversation is what the Station's memory holds.
 
 Cables to a charge's Agent, from other Agents, are apart from this: one that comes before the charge has a Run is handed to it as a
@@ -477,8 +480,26 @@ Cables to a charge's Agent, from other Agents, are apart from this: one that com
 ### A prompt in the Run
 
 A prompt is one turn of the Run's own provider session: no new Run starts and no Mission is made, and
-the Station's logbook names who prompted it. If a wake's turn is running, the prompt waits behind it
-and runs when it ends, never inside it; a prompt does not use up the hour's `max_turns_per_hour`. A
+the Station's logbook names who prompted it. A prompt does not use up the hour's `max_turns_per_hour`.
+
+While a turn runs, a prompt joins it only when the turn is the sender's own or a wake. Written while another person's
+turn runs, it waits and is the next turn, shown as **Next, after this turn**, so each person's words are carried out in,
+and answered in, turns of their own or of the Station. Prompts keep the order they came in: one written behind a prompt
+that waits, waits too. Where a prompt may join, what happens to it is the handler's to say:
+
+- Claude Code (`claude`) reads it between two steps of the turn, or runs it right after the turn when no step is left;
+  the Station counts both as the one turn.
+- Codex (`codex`) takes it into the turn (`turn/steer`).
+- Antigravity CLI and `acp` agents take nothing mid-turn: the prompt waits and is the next turn.
+
+A prompt that joins a turn is told to the harness as `PERSON wrote while you work:` and then the words. It is handed over
+once: the turn that has it answers it and the logbook names the person, as for a turn of their own. One the harness has not
+said it has when the turn ends is the next turn's, and the Station resumes the Run for it. The message stays on the charge's
+record until its turn ends, so a Station that stops loses none; one that stops during a turn gives what that turn had once
+more, as it does a wake. Only a person's prompt joins a turn: events, Reports, Cables, timers and session commands
+(`/compact`, `/clear`) wait. The attached chat shows **Waiting for this step to end** under such a message, then **Read**.
+
+A
 request for leave that an ACP agent makes reaches the attached people, and the first answer to it
 decides; with nobody attached, a charge's request is judged by the profile in force
 ([below](#a-charges-harness-on-its-host)), and a Mission's Run's is decided as it would have been (a

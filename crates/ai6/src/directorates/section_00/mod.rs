@@ -16,4 +16,5 @@ pub mod overlay_hook;
 pub mod programs;
 pub mod records;
 pub mod session_command;
+pub mod steer;
 pub mod turn_facts;

@@ -483,6 +483,36 @@ void main() {
     expect(find.text('and G-2?'), findsOneWidget);
   });
 
+  testWidgets('a message its turn takes is waiting, then read, once', (
+    tester,
+  ) async {
+    final gateway = _Gateway()..charges = [_charge('operation:G')];
+    await _open(tester, gateway);
+    await _toCharge(tester);
+    final socket = gateway.sockets.last
+      ..attached()
+      ..frame(1, 'turn', {'state': 'begun', 'by': 'station'})
+      ..frame(2, 'ready', {'busy': true});
+    await _flush(tester);
+    await _write(tester, 'and G-2?');
+    socket
+      ..frame(3, 'prompt', {'from': 'ana', 'text': 'and G-2?'})
+      ..frame(4, 'event', {'kind': 'message.waiting', 'text': 'and G-2?'});
+    await _flush(tester);
+    expect(find.text('Waiting for this step to end'), findsOneWidget);
+    expect(find.text('and G-2?'), findsOneWidget);
+    socket.frame(5, 'event', {'kind': 'message.read', 'text': 'and G-2?'});
+    await _flush(tester);
+    expect(find.text('Waiting for this step to end'), findsNothing);
+    expect(find.text('Read'), findsOneWidget);
+    expect(find.text('and G-2?'), findsOneWidget);
+    socket.frame(6, 'turn', {'state': 'ended', 'by': 'station'});
+    await _flush(tester);
+    expect(find.text('Read'), findsOneWidget);
+    expect(find.text('Next, after this turn'), findsNothing);
+    expect(find.text('and G-2?'), findsOneWidget);
+  });
+
   testWidgets('a question of the charge is answered in the chat', (
     tester,
   ) async {

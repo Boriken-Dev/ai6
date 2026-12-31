@@ -109,6 +109,9 @@ pub(crate) struct StreamLine {
     pub(crate) is_error: Lenient<bool>,
     /// The HTTP status of the API error the line reports, when it gives one.
     pub(crate) api_error_status: Lenient<u64>,
+    /// Set on the `user` line Claude Code writes back as it takes a message.
+    #[serde(rename = "isReplay")]
+    pub(crate) is_replay: Lenient<bool>,
     errors: Lenient<Vec<Lenient<String>>>,
     usage: Lenient<JsonObject<Counts>>,
     total_cost_usd: Lenient<f64>,
@@ -123,6 +126,19 @@ pub(crate) struct StreamLine {
     response: Lenient<JsonObject<ControlResponse>>,
     /// The MCP servers a `system/init` lists, each with the harness's status for it.
     mcp_servers: Lenient<Vec<Lenient<JsonObject<McpStatus>>>>,
+}
+
+impl StreamLine {
+    /// The text of the message the line holds.
+    pub(crate) fn said(&self) -> Option<String> {
+        let blocks = member(&self.message)?.content.get()?;
+        let said: Vec<&str> = blocks
+            .iter()
+            .filter_map(Lenient::get)
+            .filter_map(|block| block.0.text.text())
+            .collect();
+        (!said.is_empty()).then(|| said.join("\n"))
+    }
 }
 
 /// One entry of `system/init`'s `mcp_servers`: `{"name":"echo","status":"connected",...}`.

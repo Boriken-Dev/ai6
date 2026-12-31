@@ -85,6 +85,8 @@ impl Seat {
 
 /// A charge's running harness and the handler that runs it.
 pub(super) struct Harnessed {
+    /// Whether a running turn of it takes more words.
+    takes_words: bool,
     run: Object<dyn AgentSession>,
     handler: String,
     /// What its handler declares it carries out on the live session.
@@ -114,6 +116,7 @@ fn shape_of(agent: &crate::directorates::m::roster::Agent) -> String {
 impl Harnessed {
     fn new(run: Object<dyn AgentSession>, handler: String, commands: SessionCommands) -> Self {
         Self {
+            takes_words: false,
             run,
             handler,
             commands,
@@ -324,6 +327,8 @@ fn keeping(scope: &ChargeScope) -> String {
              (`charge-missing`), a charge whose Agent no Station can start \
              (`charge-unstartable`), a charge no Station has claimed (`charge-unclaimed`), one \
              whose lease lapsed or whose turns keep failing are yours to look into. \
+             Do not do in your turn work that takes more than a few minutes: start a Mission for \
+             it with `propose_mission`, so you stay free to answer. \
              `restart_charge` restarts a charge and `propose_charge` files a Report proposing \
              another Agent for one, which a person applies: you never write configuration. You \
              also assess the Reports nobody else assesses: the `m` scope and the scope of an \
@@ -369,7 +374,9 @@ fn keeping(scope: &ChargeScope) -> String {
         ),
         ChargeScope::Operation(_) => format!(
             "{reading} You keep your Operation: you act on its Missions, and you verify the ones \
-             that are waiting, which is your first duty."
+             that are waiting, which is your first duty. Do not do in your turn work that takes \
+             more than a few minutes: start a Mission for it with `propose_mission`, so you stay \
+             free to answer."
         ),
     }
 }
@@ -707,6 +714,7 @@ fn open(
         .map_err(|error| format!("what the harness is offered was not recorded: {error}"))?;
     let clearance = offered.clearance;
     let stdio = built.stdio().map_err(|error| error.to_string())?;
+    let takes_words = built.takes_mid_turn_messages().unwrap_or(false);
     let commands = built
         .session_commands()
         .unwrap_or_else(|_| SessionCommands::none());
@@ -750,6 +758,7 @@ fn open(
             Ok(run) => {
                 super::super::log_harness_start(&who, "resumed", &handler, &provider);
                 let mut kept = Harnessed::new(run, handler, commands);
+                kept.takes_words = takes_words;
                 (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
                 (kept.clearance, kept.holds) = (clearance.clone(), holds.clone());
                 kept.secrets = secrets;
@@ -839,6 +848,7 @@ fn open(
         Opened::Fresh("it had no Run to resume".to_owned())
     };
     let mut kept = Harnessed::new(run, handler, commands);
+    kept.takes_words = takes_words;
     (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
     (kept.clearance, kept.holds) = (clearance.clone(), holds.clone());
     kept.secrets = secrets;
@@ -861,6 +871,7 @@ fn start(
     let commands = built
         .session_commands()
         .unwrap_or_else(|_| SessionCommands::none());
+    let takes_words = built.takes_mid_turn_messages().unwrap_or(false);
     let terminal = state
         .plugins
         .harness_terminal(provider)
@@ -874,10 +885,9 @@ fn start(
     )
     .map_err(|error| format!("the harness did not start: {error}"))?;
     super::super::log_harness_start(who, "started", handler, provider);
-    Ok((
-        Harnessed::new(run, handler.to_owned(), commands),
-        Opened::Fresh(why),
-    ))
+    let mut kept = Harnessed::new(run, handler.to_owned(), commands);
+    kept.takes_words = takes_words;
+    Ok((kept, Opened::Fresh(why)))
 }
 
 /// How one turn read.
@@ -921,7 +931,8 @@ fn settled(harness: &Harnessed) -> bool {
     }
 }
 
-/// Reads `run` until its turn ends, interrupting it past `timeout`.
+/// Reads `run` until its turn, which `of` began (`None` for a wake), ends, interrupting it past
+/// `timeout`.
 fn read_turn(
     state: &DaemonState,
     charge: &Charge,
@@ -929,6 +940,7 @@ fn read_turn(
     timeout: Option<Duration>,
     live: &Live,
     seat: Seat,
+    of: Option<&str>,
 ) -> Read {
     let standing = standing_of(live, charge, seat);
     let run = &harness.run;
@@ -939,6 +951,8 @@ fn read_turn(
     );
     let deadline = timeout.map(|timeout| Instant::now() + timeout);
     let mut interrupted: Option<Instant> = None;
+    // A harness still starting takes nothing: it is handed words once it has said something.
+    let mut running = false;
     // Whether the Station cut the turn short for its time, rather than a person.
     let mut timed = false;
     let mut read = Read {
@@ -971,8 +985,18 @@ fn read_turn(
             let _ = run.interrupt();
             interrupted = Some(Instant::now());
         }
+        if running && interrupted.is_none() && seat == Seat::Charge && harness.takes_words {
+            super::steering::offer(live, run, of);
+        }
         let event = match run.next_event(super::super::READ_SLICE_MS) {
             Ok(Some(event)) => {
+                running = true;
+                if event.kind == crate::TAKEN_EVENT {
+                    if let Some(id) = &event.text {
+                        super::steering::taken(state, live, standing.as_ref(), id);
+                    }
+                    continue;
+                }
                 if let Some(standing) = &standing {
                     state.ledgers.standing_event(state, standing, &event);
                 }
@@ -1422,11 +1446,12 @@ fn take_unmasked(
     let Some(kept) = harness.as_ref() else {
         return Outcome::refused("no harness".to_owned());
     };
-    let mut read = read_turn(state, charge, kept, timeout, live, seat);
+    let mut read = read_turn(state, charge, kept, timeout, live, seat, told.person);
     // A resumed Run that fails before it answers was not there to resume.
     if matches!(opened, Some(Opened::Resumed)) && read.lost && !read.answered {
         let why = format!("the resumed Run {}", read.ended);
         close_harness(harness.take());
+        super::steering::give_back(live);
         match open(state, live, charge, prompt, record, None, seat) {
             Ok((kept, _)) => {
                 log.push(ChargeLogEntry::new(
@@ -1434,7 +1459,7 @@ fn take_unmasked(
                     format!("a fresh Run started with the logbook: {why}"),
                     now,
                 ));
-                read = read_turn(state, charge, &kept, timeout, live, seat);
+                read = read_turn(state, charge, &kept, timeout, live, seat, told.person);
                 *harness = Some(kept);
             }
             Err(reason) => {
@@ -1448,6 +1473,7 @@ fn take_unmasked(
     // the turn is retried once. One that was already fresh has nothing more to drop.
     let mut window_compacted = false;
     if read.window_full {
+        super::steering::give_back(live);
         let carried = !compacted && !matches!(opened, Some(Opened::Started | Opened::Fresh(_)));
         let mut skipped = Vec::new();
         if carried && let Some(kept) = harness.as_ref() {
@@ -1468,7 +1494,7 @@ fn take_unmasked(
                                 ),
                                 now,
                             ));
-                            read = read_turn(state, charge, kept, timeout, live, seat);
+                            read = read_turn(state, charge, kept, timeout, live, seat, told.person);
                             window_compacted = true;
                         }
                         Err(error) => skipped.push(format!("the turn was not sent again: {error}")),
@@ -1491,7 +1517,7 @@ fn take_unmasked(
                         ),
                         now,
                     ));
-                    read = read_turn(state, charge, &kept, timeout, live, seat);
+                    read = read_turn(state, charge, &kept, timeout, live, seat, told.person);
                     *harness = Some(kept);
                     window_compacted = true;
                 }
@@ -1688,6 +1714,13 @@ fn close_harness(harness: Option<Harnessed>) {
 }
 
 /// Closes the harness of `live`, if one runs.
+/// Ends the harness of the charge's own Agent, so the next turn resumes its Run.
+pub(super) fn close_charge(live: &Live) {
+    if let Ok(mut harness) = live.harness_of(Seat::Charge).lock() {
+        close_harness(harness.take());
+    }
+}
+
 pub(super) fn close(live: &Live) {
     for seat in [Seat::Charge, Seat::Triage] {
         if let Ok(mut harness) = live.harness_of(seat).lock() {
