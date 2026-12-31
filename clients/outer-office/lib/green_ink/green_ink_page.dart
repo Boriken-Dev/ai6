@@ -8,7 +8,7 @@ import 'package:caney/shell.dart' show confirmRemoval;
 import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
 
-import '../assistant/assistant_view.dart' show diffLines;
+import '../assistant/assistant_view.dart' show markedLines;
 import '../forms/form_model.dart' show OoFormModel, ooFormModel;
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
@@ -1818,8 +1818,8 @@ class _RevisionDiff extends StatelessWidget {
     final theme = Theme.of(context);
     final sections = <(String, List<(String, String)>)>[
       if (previous.target != current.target)
-        ('Target', diffLines(previous.target, current.target)),
-      ('Reason', diffLines(previous.reason, current.reason)),
+        ('Target', markedLines(previous.target, current.target)),
+      ('Reason', markedLines(previous.reason, current.reason)),
       ..._namedChanges(
         'option',
         _optionsRead(previous.options),
@@ -1831,7 +1831,10 @@ class _RevisionDiff extends StatelessWidget {
         _fieldsRead(current.form),
       ),
       if (_formRest(previous.form) != _formRest(current.form))
-        ('Form', diffLines(_formRest(previous.form), _formRest(current.form))),
+        (
+          'Form',
+          markedLines(_formRest(previous.form), _formRest(current.form)),
+        ),
     ];
     return Container(
       width: double.infinity,
@@ -1902,7 +1905,7 @@ Iterable<(String, List<(String, String)>)> _namedChanges(
         [for (final line in text.split('\n')) ('+', line)],
       );
     } else if (was != text) {
-      yield ('Changed $heading', diffLines(was, text));
+      yield ('Changed $heading', markedLines(was, text));
     }
   }
   for (final MapEntry(key: id, value: (name, text)) in before.entries) {

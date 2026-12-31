@@ -1438,7 +1438,7 @@ void main() {
   });
 
   test('a diff keeps the lines both sides share', () {
-    expect(diffLines('a\nb\nc', 'a\nx\nc'), [
+    expect(markedLines('a\nb\nc', 'a\nx\nc'), [
       (' ', 'a'),
       ('-', 'b'),
       ('+', 'x'),
