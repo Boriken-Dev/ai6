@@ -18,6 +18,8 @@ import '../theme/oo_theme.dart';
 import '../widgets/oo_entity_hub.dart';
 import '../widgets/oo_inline.dart';
 import 'agent_changes.dart';
+import 'agent_models.dart';
+import 'agent_models_list.dart';
 import 'agents_page.dart';
 import 'scorecard.dart';
 import '../widgets/oo_phone.dart';
@@ -347,7 +349,7 @@ class _AgentHubState extends State<AgentHub> {
                   ),
                   'routes' => OoHubTab(
                     tab,
-                    'Routes and quota',
+                    'Models and quota',
                     AgentRoutes(
                       key: ValueKey('routes-${_reads.length}'),
                       board: board,
@@ -567,17 +569,16 @@ class _AgentStandingState extends State<AgentStanding> {
       !board.demo && board.canConfigureAgentRoles(operation);
 }
 
-/// One route of an Agent: what its record says and the hold on it, if any.
-@immutable
-class _RouteRow {
-  const _RouteRow(this.handler, this.model, this.pool, this.operation);
+/// One entry of an Agent's list, and the Operations that run on it (none for Moneypenny's,
+/// which belong to none).
+class _ModelRow {
+  _ModelRow(this.handler, this.model, this.pool, this.effort);
 
   final String? handler;
   final String? model;
   final String? pool;
-
-  /// The Operation that read it; `null` for Moneypenny's, which belong to none.
-  final String? operation;
+  final String? effort;
+  final List<String> operations = [];
 }
 
 /// A route's account: what the pool says of its limit and quota windows.
@@ -589,9 +590,9 @@ String poolAccountLine(PoolAccountSummary account) => [
   ?account.needsPersonLabel,
 ].join(' · ');
 
-/// Each route of the Agent, the hold on it and, when it draws from a pool, the limit and
-/// quota of the pool's accounts. Moneypenny's routes are her roster record's and her pool
-/// accounts the ones no Operation draws from.
+/// The Agent's models in order, each with whether it can run now, the hold on it and, when it
+/// draws from a pool, the limit and quota of the pool's accounts. Moneypenny's are her roster
+/// record's and her pool accounts the ones no Operation draws from.
 class AgentRoutes extends StatefulWidget {
   const AgentRoutes({
     required this.board,
@@ -611,12 +612,14 @@ class AgentRoutes extends StatefulWidget {
 }
 
 class _AgentRoutesState extends State<AgentRoutes> {
-  List<_RouteRow> _routes = const [];
+  List<_ModelRow> _rows = const [];
+  AgentRoom _room = const AgentRoom();
 
   /// Each pool's accounts, by the Operation that read them (`null`: Moneypenny's).
   Map<String?, List<PoolAccountSummary>> _pools = const {};
   String? _error;
   String? _poolsNote;
+  bool _recorded = false;
   bool _loading = true;
   bool _changing = false;
 
@@ -629,35 +632,40 @@ class _AgentRoutesState extends State<AgentRoutes> {
   }
 
   Future<void> _load() async {
-    final routes = <_RouteRow>[];
     final pools = <String?, List<PoolAccountSummary>>{};
     String? error;
     String? note;
-    if (_assistant) {
+    var recorded = false;
+    var entries = const <AgentEntry>[];
+    if (_assistant || widget.board.canReadRoster) {
       try {
         final records = await widget.board.loadRoster('agents');
         final record = records.records
-            .where((record) => record.key == moneypennyAgent)
+            .where((record) => record.key == widget.agent)
             .firstOrNull;
-        if (record == null) {
-          error = 'No roster record names her Agent, so she has no routes.';
-        }
-        for (final route
-            in (record?.definition['route'] as List<dynamic>?) ?? const []) {
-          final map = route as Map<String, dynamic>;
-          routes.add(
-            _RouteRow(
-              map['handler'] as String?,
-              map['model'] as String?,
-              map['pool'] as String?,
-              null,
-            ),
-          );
+        if (record != null) {
+          recorded = true;
+          entries = AgentModels.of(record.definition).entries;
+        } else if (_assistant) {
+          error = 'No roster record names her Agent, so she has no models.';
         }
       } on ReadForbidden {
-        error = 'This account may not read the roster, where her routes are.';
+        if (_assistant) {
+          error = 'This account may not read the roster, where her models are.';
+        }
       } on StateError catch (failure) {
-        error = failure.message;
+        if (_assistant) error = failure.message;
+      }
+    }
+    final rows = <(String?, String?, String?), _ModelRow>{};
+    if (_assistant) {
+      for (final entry in entries) {
+        rows[(entry.handler, entry.model, entry.pool)] = _ModelRow(
+          entry.handler,
+          entry.model,
+          entry.pool,
+          entry.effort,
+        );
       }
       try {
         pools[null] = await widget.board.loadAssistantPools();
@@ -669,9 +677,22 @@ class _AgentRoutesState extends State<AgentRoutes> {
     } else {
       for (final (operation, agent) in widget.reads) {
         for (final route in agent.routes) {
-          routes.add(
-            _RouteRow(route.handler, route.model, route.pool, operation),
-          );
+          final effort = entries
+              .where(
+                (entry) =>
+                    entry.handler == route.handler &&
+                    entry.model == route.model &&
+                    entry.pool == route.pool,
+              )
+              .firstOrNull
+              ?.effort;
+          rows
+              .putIfAbsent(
+                (route.handler, route.model, route.pool),
+                () => _ModelRow(route.handler, route.model, route.pool, effort),
+              )
+              .operations
+              .add(operation);
         }
         try {
           pools[operation] = await widget.board.loadPools(operation);
@@ -682,40 +703,63 @@ class _AgentRoutesState extends State<AgentRoutes> {
         }
       }
     }
+    final room = await loadAgentRoom(
+      widget.board,
+      assistant: _assistant,
+      accounts: [for (final accounts in pools.values) ...accounts],
+    );
     if (!mounted) return;
     setState(() {
-      _routes = routes;
+      _rows = rows.values.toList();
+      _room = room;
       _pools = pools;
       _error = error;
       _poolsNote = note;
+      _recorded = recorded;
       _loading = false;
     });
   }
 
-  AgentSummary? _agentIn(String? operation) => widget.reads
+  Future<void> _edit() async {
+    final change = await showRecordEditor(
+      context,
+      board: widget.board,
+      kind: 'agents',
+      recordKey: widget.agent,
+    );
+    if (change == null || !mounted) return;
+    await widget.changed();
+    if (mounted) await _load();
+  }
+
+  AgentSummary? _agentIn(String operation) => widget.reads
       .where((read) => read.$1 == operation)
       .map((read) => read.$2)
       .firstOrNull;
 
-  bool _holds(HoldSummary hold, _RouteRow route) =>
+  bool _holds(HoldSummary hold, _ModelRow row) =>
       !hold.wholeAgent &&
-      hold.handler == route.handler &&
-      hold.model == route.model &&
-      hold.pool == route.pool;
+      hold.handler == row.handler &&
+      hold.model == row.model &&
+      hold.pool == row.pool;
 
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
     if (_loading) return const Center(child: CircularProgressIndicator());
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      padding: EdgeInsets.fromLTRB(
+        onPhone(context) ? 12 : 24,
+        8,
+        onPhone(context) ? 12 : 24,
+        24,
+      ),
       children: [
         if (_error != null)
           Text(_error!, style: TextStyle(color: tokens.muted))
-        else if (_routes.isEmpty)
+        else if (_rows.isEmpty)
           Text(
-            'No route is recorded for this Agent: it reaches its model through '
-            'its handler alone.',
+            'No model is listed for this Agent.',
             style: TextStyle(color: tokens.muted),
           ),
         if (_poolsNote != null)
@@ -723,8 +767,7 @@ class _AgentRoutesState extends State<AgentRoutes> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(_poolsNote!, style: TextStyle(color: tokens.muted)),
           ),
-        for (var at = 0; at < _routes.length; at++)
-          _routeCard(context, at, _routes[at]),
+        for (final (at, row) in _rows.indexed) _modelCard(context, at, row),
         if (!_assistant)
           for (final (operation, agent) in widget.reads)
             for (final hold in agent.holds)
@@ -737,10 +780,22 @@ class _AgentRoutesState extends State<AgentRoutes> {
                   ),
                   title: Text(hold.label),
                   subtitle: Text(
-                    'Every route of ${agent.agent} is out of use in '
+                    'Every model of ${agent.agent} is out of use in '
                     '${OperationNames.of(operation)}.',
                   ),
                 ),
+        if (_recorded &&
+            !widget.board.demo &&
+            widget.board.canManageRecords('agents'))
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              key: const ValueKey('agent-edit-models'),
+              onPressed: () => unawaited(_edit()),
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Change models'),
+            ),
+          ),
       ],
     );
   }
@@ -759,76 +814,58 @@ class _AgentRoutesState extends State<AgentRoutes> {
     );
   }
 
-  Widget _routeCard(BuildContext context, int at, _RouteRow route) {
+  Widget _modelCard(BuildContext context, int at, _ModelRow row) {
     final tokens = OoTokens.of(context);
-    final agent = _agentIn(route.operation);
-    final holds = [
-      if (agent != null)
-        for (final hold in agent.holds)
-          if (_holds(hold, route)) hold,
-    ];
-    final accounts = [
-      if (route.pool != null)
-        for (final account in _pools[route.operation] ?? const [])
-          if (account.pool == route.pool) account,
-    ];
-    return Card(
+    final muted = TextStyle(color: tokens.muted);
+    final accounts = <String, PoolAccountSummary>{
+      if (row.pool != null)
+        for (final operation in _assistant ? [null] : row.operations)
+          for (final account in _pools[operation] ?? const [])
+            if (account.pool == row.pool) account.account: account,
+    }.values;
+    return AgentEntryCard(
       key: ValueKey('route-$at'),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 4,
-          children: [
-            Text(
-              [
-                route.handler ?? 'default handler',
-                route.model ?? "the handler's default model",
-                if (route.pool != null) 'pool ${route.pool}',
-              ].join(' · '),
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            if (route.operation case final operation?)
-              Text(
-                OperationNames.of(operation),
-                style: TextStyle(color: tokens.muted),
-              ),
-            if (route.pool == null)
-              Text(
-                'No pool: the handler\'s own login, so no quota is read for it.',
-                style: TextStyle(color: tokens.muted),
-              )
-            else if (accounts.isEmpty)
-              Text(
-                'No account of pool ${route.pool} is shown to this account.',
-                style: TextStyle(color: tokens.muted),
-              ),
-            for (final account in accounts) _accountRow(tokens, account),
-            for (final hold in holds)
-              Row(
-                children: [
-                  Icon(
-                    Icons.pause_circle_outline,
-                    color: tokens.danger,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(child: Text(hold.label)),
-                  if (!widget.board.demo &&
-                      widget.board.canConfigureAgentRoles(
-                        route.operation ?? '',
-                      ) &&
-                      !_changing)
-                    TextButton(
-                      onPressed: () =>
-                          unawaited(_lift(route.operation!, agent!, hold)),
-                      child: const Text('Lift hold'),
+      number: at + 1,
+      service: _room.service(row.handler),
+      model: row.model,
+      effort: row.effort,
+      pool: row.pool,
+      standing: _room.standing(row.handler, row.model, row.pool),
+      children: [
+        if (row.operations.isNotEmpty)
+          Text(row.operations.map(OperationNames.of).join(', '), style: muted),
+        if (row.pool == null)
+          Text('No pool named.', style: muted)
+        else if (accounts.isEmpty)
+          Text(
+            'No account of pool ${row.pool} is shown to this account.',
+            style: muted,
+          ),
+        for (final account in accounts) _accountRow(tokens, account),
+        for (final operation in row.operations)
+          if (_agentIn(operation) case final agent?)
+            for (final hold in agent.holds)
+              if (_holds(hold, row))
+                Row(
+                  children: [
+                    Icon(
+                      Icons.pause_circle_outline,
+                      color: tokens.danger,
+                      size: 18,
                     ),
-                ],
-              ),
-          ],
-        ),
-      ),
+                    const SizedBox(width: 6),
+                    Flexible(child: Text(hold.label)),
+                    if (!widget.board.demo &&
+                        widget.board.canConfigureAgentRoles(operation) &&
+                        !_changing)
+                      TextButton(
+                        onPressed: () =>
+                            unawaited(_lift(operation, agent, hold)),
+                        child: const Text('Lift hold'),
+                      ),
+                  ],
+                ),
+      ],
     );
   }
 
