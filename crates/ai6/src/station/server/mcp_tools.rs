@@ -12,11 +12,12 @@
 //! `[harness] mcp_tools_timeout` bounds the whole listing and `mcp_tools_bytes` each line the
 //! server sends and the listing together; each refusal names its setting.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
-use coqui_acp_api::jsonrpc::{Carried, Notification};
-use coqui_acp_api::mcp::ToolList;
+use coqui_acp_api::jsonrpc::Carried;
 use guatiao::value::convert::TryAsRef;
 use guatiao::value::types::{List, Map, Text, Value as Node};
 
@@ -29,7 +30,6 @@ use crate::directorates::q::mcp_listing::{
     McpServerInfo, McpTool, McpToolsAnswer, McpToolsRequest,
 };
 use crate::directorates::q::outbound::{self, SecretSet};
-use crate::mcp_client::{InitializeResult, ListParams, ServerIdentity};
 
 /// What a listing found: whatever the server gave before it stopped, and why it stopped early.
 #[derive(Debug, Default, PartialEq)]
@@ -50,38 +50,32 @@ pub(super) fn list_tools(
 ) -> Listed {
     let mut listed = Listed::default();
     let home = environment.get("HOME").map(Path::new);
-    let mut server = match Server::start(command, environment, home, timeout, bytes) {
-        Ok(server) => server,
-        Err(error) => {
-            listed.error = Some(error);
-            return listed;
-        }
-    };
-    if let Err(error) = collect(&mut server, &mut listed, bytes) {
+    let listing = crate::http::block_on(async {
+        let (mut server, hello) = Server::start(command, environment, home, timeout, bytes).await?;
+        listed.info = hello.server_info.as_ref().map(|info| McpServerInfo {
+            name: info.name.clone(),
+            version: Some(info.version.clone()),
+        });
+        let collected = collect(&mut server, &mut listed.tools, bytes).await;
+        server.stop().await;
+        collected
+    });
+    if let Err(error) = listing.and_then(|collected| collected) {
         listed.error = Some(error);
     }
     listed
 }
 
-fn collect(server: &mut Server, listed: &mut Listed, bytes: Limit) -> Result<(), String> {
-    let hello: InitializeResult = server.initialize()?;
-    listed.info = hello
-        .server_info
-        .and_then(|info| info.read::<ServerIdentity>().ok())
-        .map(|identity| McpServerInfo {
-            name: identity.name,
-            version: identity.version,
-        });
-    server.send(&Notification::<Carried>::bare("notifications/initialized"))?;
+/// Every page of the server's tools into `listed`, which keeps what came before a failure.
+async fn collect(
+    server: &mut Server,
+    listed: &mut Vec<McpTool>,
+    bytes: Limit,
+) -> Result<(), String> {
     let mut cursor: Option<String> = None;
     let mut held = 0_usize;
     loop {
-        let page: ToolList = server.call(
-            "tools/list",
-            &ListParams {
-                cursor: cursor.as_deref(),
-            },
-        )?;
+        let page = server.tools(cursor.clone()).await?;
         for tool in page.tools {
             held = held.saturating_add(serde_json::to_string(&tool).map_or(0, |text| text.len()));
             if !bytes.allows(held) {
@@ -91,10 +85,16 @@ fn collect(server: &mut Server, listed: &mut Listed, bytes: Limit) -> Result<(),
                     bytes.get().unwrap_or(u64::MAX)
                 ));
             }
-            listed.tools.push(McpTool {
-                name: tool.name,
-                description: Some(tool.description).filter(|description| !description.is_empty()),
-                input_schema: tool.input_schema,
+            let input_schema =
+                serde_json::from_value(Arc::unwrap_or_clone(tool.input_schema).into())
+                    .map_err(|error| format!("a tool's inputSchema could not be read: {error}"))?;
+            listed.push(McpTool {
+                name: tool.name.into_owned(),
+                description: tool
+                    .description
+                    .map(Cow::into_owned)
+                    .filter(|description| !description.is_empty()),
+                input_schema,
             });
         }
         match page.next_cursor {

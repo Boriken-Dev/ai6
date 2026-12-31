@@ -39,7 +39,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"serverInfo":{"name":"s"}}}\n' "$id" ;;
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"s","version":"1"}}}\n' "$id" ;;
     *'"cursor":"p2"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"bbbbbbbbbbbbbbbbbbbb","inputSchema":{}}],"nextCursor":"p3"}}\n' "$id" ;;
     *'"cursor":"p3"'*)
@@ -131,9 +131,9 @@ fn a_server_that_does_not_answer_is_stopped_at_the_timeout_and_the_setting_is_na
 
 #[test]
 fn a_listing_longer_than_the_bound_names_the_setting_and_keeps_the_tools_before_it() {
-    // Each line is about 113 bytes and each tool 65 as it is listed back: the third takes the
-    // three past 150.
-    let listed = list(THREE_PAGES, TimeLimit::secs(20), Limit::at(150));
+    // Each line is at most 125 bytes and each tool 48 as it is listed back: the third takes
+    // the three past 130.
+    let listed = list(THREE_PAGES, TimeLimit::secs(20), Limit::at(130));
     let error = listed.error.expect("too long is an error");
     assert!(error.contains("[harness] mcp_tools_bytes"), "{error}");
     assert!(error.contains("listing"), "{error}");
@@ -243,15 +243,15 @@ while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*)
       printf '{"jsonrpc":"2.0","id":"ping-1","method":"ping"}\n'
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","serverInfo":{"name":"capturing","version":"0.1"}}}\n' "$id" ;;
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"capturing","version":"0.1"}}}\n' "$id" ;;
     *'"method":"tools/list"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"only","description":"One","inputSchema":{"type":"object","properties":{"a":{"type":"string"}}}}]}}\n' "$id" ;;
   esac
 done
 "#;
 
-/// The requests this Station sends a server are the messages MCP defines, fixed here: the same
-/// members and values whatever builds them, and a server's own ping is answered under its id.
+/// The requests this Station sends a server are the messages MCP defines, fixed here, and a
+/// server's own ping is answered under its id.
 #[test]
 fn the_requests_sent_to_a_server_are_the_messages_fixed_for_them() {
     let dir = tempfile::tempdir().unwrap();
@@ -269,33 +269,47 @@ fn the_requests_sent_to_a_server_are_the_messages_fixed_for_them() {
     let text = std::fs::read_to_string(&capture).unwrap();
     let lines: Vec<serde_json::Value> = text
         .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
+        .map(|line| {
+            let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
+            // rmcp numbers its own requests and puts a progress token on each.
+            if line["method"].is_string() {
+                line.as_object_mut().unwrap().remove("id");
+            }
+            if let Some(params) = line["params"].as_object_mut() {
+                params.remove("_meta");
+            }
+            line
+        })
         .collect();
-    let version = env!("CARGO_PKG_VERSION");
     assert_eq!(
         lines,
         [
-            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            json!({"jsonrpc": "2.0", "method": "initialize", "params": {
                 "protocolVersion": "2025-06-18",
                 "capabilities": {},
-                "clientInfo": {"name": "ai6", "version": version},
+                "clientInfo": {"name": "ai6", "version": env!("CARGO_PKG_VERSION")},
             }}),
             json!({"jsonrpc": "2.0", "id": "ping-1", "result": {}}),
             json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
+            json!({"jsonrpc": "2.0", "method": "tools/list", "params": {}}),
         ]
     );
-    // The bytes, in the order the members are written.
-    let wanted = [
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ai6","version":"@VERSION@"}}}"#,
-        r#"{"jsonrpc":"2.0","id":"ping-1","result":{}}"#,
-        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
-    ]
-    .join("\n")
-    .replace("@VERSION@", version)
-        + "\n";
-    assert_eq!(text, wanted);
+}
+
+/// A server whose one line is past the bound, which it then stays silent after.
+const LONG_LINE: &str =
+    "#!/bin/sh\nread -r line\nprintf '%04096d\\n' 0\nwhile read -r line; do :; done\n";
+
+#[test]
+fn a_line_longer_than_the_bound_names_the_setting_without_waiting_for_the_timeout() {
+    let started = std::time::Instant::now();
+    let listed = list(LONG_LINE, TimeLimit::secs(60), Limit::at(1024));
+    let error = listed.error.expect("too long is an error");
+    assert!(
+        error.contains("a line longer than 1024 bytes ([harness] mcp_tools_bytes)"),
+        "{error}"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(15));
 }
 
 /// A server whose tool has no `inputSchema`, which MCP requires.
@@ -304,7 +318,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"serverInfo":{"name":"s"}}}\n' "$id" ;;
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"s","version":"1"}}}\n' "$id" ;;
     *'"method":"tools/list"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"bare"}]}}\n' "$id" ;;
   esac

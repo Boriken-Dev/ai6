@@ -12,7 +12,7 @@ Development documentation lives with the source at <https://github.com/Boriken-D
 | `link-key` | `private_file::open_link_key`, a cabuya link key written owner-only; part of `publisher`. Adds `cabuya`. | No |
 | `cables-mcp` | Per-Run authenticated MCP tools for Agent-to-Agent Cables. | No |
 | `acp` | The Agent Client Protocol wire (`section_00::acp`): `AcpRun`, `AcpFacade`; part of `daemon`. Adds `agent-client-protocol`, `coqui-acp` and `futures`; no async runtime. | No |
-| `gate` | The green ink gate's client of a Station (`section_00::gate`), for agent providers; part of `daemon`. | No |
+| `gate` | The green ink gate's client of a Station (`section_00::gate`), for agent providers; part of `daemon`. Adds `rmcp`'s client, `tokio` and `reqwest`. | No |
 | `station-tls` | Persistent Station certificate identities and peer/CA mutual TLS (`coqui-peer-tls`). | No |
 | `sqlite` | `SqlRegistry` and `SqlProvider` in a SQLite file (`coqui-db`'s SQLite driver). | No |
 | `postgres` | `SqlRegistry` and `SqlProvider` in PostgreSQL, shared by the Stations of an HA deployment (`coqui-db`'s PostgreSQL driver). | No |
@@ -4709,9 +4709,11 @@ a check that fails or answers for other steps. `GitRepository` follows a `GitCon
 leading `~`, or `-` cannot be followed, so the command is held. A name that is no ref is
 `Ok(None)`, a directory that is no repository an error. `gate` is `decide` over a
 `GitRepository` with `local_git` from `cwd` and `client`; without a client a governed step is
-held. `GateClient::check` speaks MCP 2025-06-18 over HTTP (initialize,
-initialized, `tools/call check_approval`, then `DELETE` of the MCP run), reading JSON or
-server-sent events, within `AI6_GREEN_INK_TIMEOUT` (30 s unset) per request; `gate` follows
+held. `GateClient` is `rmcp`'s client, asking for MCP 2025-06-18 over HTTP (initialize,
+initialized, `tools/call check_approval`, then `DELETE` of the MCP run) through the system's
+proxy and trust, following no redirect, reading JSON or server-sent events (10 MiB an event),
+within `AI6_GREEN_INK_TIMEOUT` (30 s unset) for the whole run; it may be called on a Tokio
+runtime or off one. `gate` follows
 nested shells as deep as the client's `AI6_GREEN_INK_NESTING` says. `pre_tool_use` takes the `PreToolUse` hook input
 (`tool_input.command`, `cwd`) and returns
 `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":…}}`
@@ -6452,7 +6454,8 @@ Claude Code reports its servers (`system/init`) and Codex ends its own start wit
 that says it cannot tell (`LoadoutSupport::mcp_attach`: `acp`, Antigravity) and a harness on the Station's host, the
 Station sends each server MCP `initialize` before the harness starts or resumes, with the Run's environment, secrets
 and working directory, bounded by `[harness] mcp_tools_timeout`; a required one that does not answer fails the Mission
-with `SERVER_MISSING`. A harness on another host is not asked for: `SERVER_UNVERIFIED` on the timeline.
+with `SERVER_MISSING` (an answer lacking a member MCP requires is none). A harness on another host is not asked for:
+`SERVER_UNVERIFIED` on the timeline.
 
 Sandbox launch policy can be translated into an inert bubblewrap vector:
 

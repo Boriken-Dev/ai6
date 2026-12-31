@@ -289,22 +289,31 @@ mod client {
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
-    use super::super::overlay_hook::HookInput;
-    use coqui_acp_api::jsonrpc::{Carried, Notification, Request, Response};
-    use coqui_acp_api::mcp::ToolResult;
-    use serde::de::DeserializeOwned;
+    use rmcp::ServiceExt;
+    use rmcp::model::{
+        CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation, ProtocolVersion,
+    };
+    use rmcp::service::{ClientInitializeError, ServiceError};
+    use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+    use rmcp::transport::{DynamicTransportError, StreamableHttpClientTransport};
     use serde::{Deserialize, Serialize};
+    use serde_json::Value;
+    use tokio::time::{Instant, timeout, timeout_at};
+
+    use super::super::overlay_hook::HookInput;
 
     use super::{
         Answers, CABLE_TOKEN_ENV, CABLE_URL_ENV, GATE_NESTING_ENV, GATE_TIMEOUT_ENV, GateVerdict,
         GitOutput, GitRepository, decide, deny, deny_antigravity,
     };
     use crate::directorates::m::approvals::{ActionScope, classify};
-    use crate::mcp_client::{CallParams, InitializeParams, InitializeResult};
+    use crate::http::Undelivered;
     use crate::station::limits::{ApprovalLimits, GreenInkLimits};
 
-    /// The MCP revision the client speaks.
-    const PROTOCOL_VERSION: &str = "2025-06-18";
+    /// The most bytes one event of the Station's answer may hold.
+    const ANSWER_BYTES: usize = 10 * 1024 * 1024;
+    /// The most time ending the MCP run may take, once the answer is in hand.
+    const CLOSE: Duration = Duration::from_secs(5);
 
     /// The arguments of the Station's `check_approval` tool.
     #[derive(Serialize)]
@@ -324,7 +333,7 @@ mod client {
     pub struct GateClient {
         url: String,
         token: String,
-        agent: ureq::Agent,
+        timeout: Duration,
         /// How deep a command's nested shells and git aliases are followed.
         nesting: usize,
     }
@@ -385,17 +394,10 @@ mod client {
         }
 
         fn new(url: String, token: String, (timeout, nesting): (Duration, usize)) -> Self {
-            let agent = crate::http::agent(
-                ureq::config::Config::builder()
-                    .timeout_global(Some(timeout))
-                    .max_redirects(0)
-                    .http_status_as_error(false)
-                    .build(),
-            );
             Self {
                 url,
                 token,
-                agent,
+                timeout,
                 nesting,
             }
         }
@@ -429,122 +431,87 @@ mod client {
         ///
         /// Why the Station could not be reached or refused the tool call.
         pub fn call_tool<A: Serialize>(&self, name: &str, arguments: &A) -> Result<String, String> {
-            let (run, version) = self.initialize()?;
-            let answer = self.invoke(&run, &version, name, arguments);
-            // Ending the MCP run is a courtesy; the Station drops idle ones itself.
-            let _ = self
-                .agent
-                .delete(&self.url)
-                .header("Authorization", &format!("Bearer {}", self.token))
-                .header("Mcp-Session-Id", &run)
-                .header("MCP-Protocol-Version", &version)
-                .call();
-            answer
+            let Ok(Value::Object(arguments)) = serde_json::to_value(arguments) else {
+                return Err(format!("the arguments of {name} are not an object"));
+            };
+            let call = CallToolRequestParams::new(name.to_owned()).with_arguments(arguments);
+            let http = crate::http::Network::system().mcp_client()?;
+            crate::http::block_on(self.exchange(http, call))?
         }
 
-        fn initialize(&self) -> Result<(String, String), String> {
-            let hello = Request::new(
-                1,
-                "initialize",
-                InitializeParams::new(
-                    PROTOCOL_VERSION,
-                    "ai6-green-ink-gate",
-                    env!("CARGO_PKG_VERSION"),
-                ),
-            );
-            let (run, reply) =
-                self.request::<_, InitializeResult>(None, PROTOCOL_VERSION, &hello)?;
-            let run = run.ok_or("the Station's endpoint opened no MCP run")?;
-            let version = reply
-                .and_then(|reply| reply.into_result().ok())
-                .and_then(|result| result.protocol_version)
-                .unwrap_or_else(|| PROTOCOL_VERSION.to_owned());
-            self.post(
-                Some(&run),
-                &version,
-                &Notification::<Carried>::bare("notifications/initialized"),
-            )?;
-            Ok((run, version))
-        }
-
-        fn invoke<A: Serialize>(
+        /// One MCP run over `http`, in no more than the client's timeout: `initialize`, `call`
+        /// and the end of the run.
+        async fn exchange(
             &self,
-            run: &str,
-            version: &str,
-            name: &str,
-            arguments: &A,
+            http: reqwest::Client,
+            call: CallToolRequestParams,
         ) -> Result<String, String> {
-            let call = Request::new(2, "tools/call", CallParams { name, arguments });
-            let (_, reply) = self.request::<_, ToolResult>(Some(run), version, &call)?;
-            let reply = reply.ok_or("the Station did not answer the call")?;
-            let result = reply
-                .into_result()
-                .map_err(|error| format!("the Station refused {name}: {error}"))?;
+            let name = call.name.clone();
+            let deadline = Instant::now() + self.timeout;
+            let late = |_| {
+                let seconds = self.timeout.as_secs_f64();
+                format!("the Station did not answer within {seconds} s")
+            };
+            let config = StreamableHttpClientTransportConfig::with_uri(self.url.as_str())
+                .auth_header(self.token.as_str())
+                .max_sse_event_size(ANSWER_BYTES);
+            let hello = ClientConfig::new(
+                ClientCapabilities::default(),
+                Implementation::new("ai6-green-ink-gate", env!("CARGO_PKG_VERSION")),
+            )
+            .with_protocol_version(ProtocolVersion::V_2025_06_18);
+            let transport = StreamableHttpClientTransport::with_client(http, config);
+            let client = timeout_at(deadline, hello.serve(transport))
+                .await
+                .map_err(late)?
+                .map_err(|error| initialize_failure(&error))?;
+            let answer = timeout_at(deadline, client.call_tool(call)).await;
+            // Ending the MCP run is a courtesy; the Station drops idle ones itself.
+            let _ = timeout(self.timeout.min(CLOSE), client.cancel()).await;
+            let result = answer
+                .map_err(late)?
+                .map_err(|error| call_failure(&name, error))?;
             result
-                .first_text()
-                .map(str::to_owned)
+                .content
+                .first()
+                .and_then(|block| block.as_text())
+                .map(|text| text.text.clone())
                 .ok_or_else(|| "the Station's answer has no text".to_owned())
         }
+    }
 
-        /// Posts one JSON-RPC message: the run the Station named, and its reply.
-        fn post<M: Serialize>(
-            &self,
-            run: Option<&str>,
-            version: &str,
-            message: &M,
-        ) -> Result<(Option<String>, ureq::http::Response<ureq::Body>), String> {
-            let mut request = self
-                .agent
-                .post(&self.url)
-                .header("Authorization", &format!("Bearer {}", self.token))
-                .header("Accept", "application/json, text/event-stream")
-                .header("MCP-Protocol-Version", version);
-            if let Some(run) = run {
-                request = request.header("Mcp-Session-Id", run);
-            }
-            let response = request
-                .send_json(message)
-                .map_err(|error| format!("the Station could not be reached: {error}"))?;
-            let status = response.status();
-            if !status.is_success() {
-                return Err(format!("the Station's endpoint answered {status}"));
-            }
-            let run = response
-                .headers()
-                .get("mcp-session-id")
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned);
-            Ok((run, response))
+    /// Why a request did not get through, without the body the endpoint sent.
+    fn transport_failure(error: &DynamicTransportError) -> String {
+        match Undelivered::of(error) {
+            Undelivered::Status(status) => format!("the Station's endpoint answered {status}"),
+            Undelivered::Malformed => "the Station's answer is not what MCP defines".to_owned(),
+            Undelivered::Unreached(why) => format!("the Station could not be reached: {why}"),
         }
+    }
 
-        /// Posts `call`; returns the run the Station named and the answer under the call's `id`,
-        /// which arrives as JSON or as a server-sent event.
-        fn request<P: Serialize, R: DeserializeOwned>(
-            &self,
-            run: Option<&str>,
-            version: &str,
-            call: &Request<P>,
-        ) -> Result<(Option<String>, Option<Response<R>>), String> {
-            let (run, mut response) = self.post(run, version, call)?;
-            let body = response
-                .body_mut()
-                .read_to_string()
-                .map_err(|error| format!("the Station's answer could not be read: {error}"))?;
-            let ours = std::iter::once(body.as_str())
-                .chain(body.lines().filter_map(|line| line.strip_prefix("data:")))
-                .map(str::trim)
-                .find(|data| {
-                    serde_json::from_str::<Response>(data)
-                        .is_ok_and(|reply| reply.id.as_ref() == Some(&call.id))
-                });
-            let reply = ours
-                .map(|data| {
-                    serde_json::from_str::<Response<R>>(data).map_err(|error| {
-                        format!("the Station's answer is not what MCP defines: {error}")
-                    })
-                })
-                .transpose()?;
-            Ok((run, reply))
+    fn initialize_failure(error: &ClientInitializeError) -> String {
+        match error {
+            ClientInitializeError::TransportError { error, .. } => transport_failure(error),
+            ClientInitializeError::JsonRpcError(error) => {
+                format!("the Station refused initialize: {}", error.message)
+            }
+            ClientInitializeError::ConnectionClosed(_) => {
+                "the Station closed the connection before it answered".to_owned()
+            }
+            _ => "the Station's answer is not what MCP defines".to_owned(),
+        }
+    }
+
+    fn call_failure(name: &str, error: ServiceError) -> String {
+        match error {
+            ServiceError::McpError(error) => {
+                format!("the Station refused {name}: {}", error.message)
+            }
+            ServiceError::TransportSend(error) => transport_failure(&error),
+            ServiceError::UnexpectedResponse => {
+                "the Station's answer is not what MCP defines".to_owned()
+            }
+            _ => "the Station did not answer the call".to_owned(),
         }
     }
 
@@ -782,120 +749,120 @@ mod client {
             body: String,
         }
 
-        /// Serves `requests` HTTP requests, one connection each, as an MCP endpoint answering
-        /// `initialize` with protocol revision `2025-03-26`, a run `run-1`, and `check_approval`
-        /// with `answer` as its text.
-        fn endpoint(
-            requests: usize,
-            answer: &'static str,
-        ) -> (String, std::thread::JoinHandle<Vec<Taken>>) {
-            use std::io::{BufRead, BufReader, Read, Write};
+        /// Reads one HTTP request off `stream`; `None` when the client left first.
+        fn take(stream: &std::net::TcpStream) -> Option<Taken> {
+            use std::io::{BufRead, BufReader, Read};
 
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).ok()?;
+            let method = line.split(' ').next()?.to_owned();
+            let (mut length, mut session, mut version) = (0, None, None);
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).ok()?;
+                let header = header.trim_end();
+                if header.is_empty() {
+                    break;
+                }
+                let (name, value) = header.split_once(':')?;
+                let value = value.trim().to_owned();
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.parse().ok()?,
+                    "mcp-session-id" => session = Some(value),
+                    "mcp-protocol-version" => version = Some(value),
+                    _ => {}
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).ok()?;
+            Some(Taken {
+                method,
+                session,
+                version,
+                body: String::from_utf8(body).ok()?,
+            })
+        }
+
+        fn reply(mut stream: std::net::TcpStream, head: &str, body: &str) {
+            use std::io::Write;
+
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+
+        /// An MCP endpoint answering `initialize` with protocol revision `2025-03-26` and a run
+        /// `run-1`, and `check_approval` with `answer` as its text. It serves until the run is
+        /// ended, and hands back what it took, the event stream's GET aside.
+        fn endpoint(answer: &'static str) -> (String, std::thread::JoinHandle<Vec<Taken>>) {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}/mcp", listener.local_addr().unwrap());
             let serving = std::thread::spawn(move || {
                 let mut taken = Vec::new();
-                for _ in 0..requests {
+                loop {
                     let (stream, _) = listener.accept().unwrap();
-                    let mut reader = BufReader::new(stream.try_clone().unwrap());
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    let method = line.split(' ').next().unwrap().to_owned();
-                    let (mut length, mut session, mut version, mut chunked) =
-                        (0, None, None, false);
-                    loop {
-                        let mut header = String::new();
-                        reader.read_line(&mut header).unwrap();
-                        let header = header.trim_end().to_owned();
-                        if header.is_empty() {
-                            break;
-                        }
-                        let (name, value) = header.split_once(':').unwrap();
-                        let value = value.trim().to_owned();
-                        match name.to_ascii_lowercase().as_str() {
-                            "content-length" => length = value.parse().unwrap(),
-                            "mcp-session-id" => session = Some(value),
-                            "mcp-protocol-version" => version = Some(value),
-                            "transfer-encoding" => chunked = value.eq_ignore_ascii_case("chunked"),
-                            _ => {}
-                        }
-                    }
-                    let mut body = Vec::new();
-                    if chunked {
-                        loop {
-                            let mut size = String::new();
-                            reader.read_line(&mut size).unwrap();
-                            let size = usize::from_str_radix(size.trim(), 16).unwrap();
-                            let mut chunk = vec![0; size + 2];
-                            reader.read_exact(&mut chunk).unwrap();
-                            if size == 0 {
-                                break;
-                            }
-                            body.extend_from_slice(&chunk[..size]);
-                        }
-                    } else {
-                        body = vec![0; length];
-                        reader.read_exact(&mut body).unwrap();
-                    }
-                    let body = String::from_utf8(body).unwrap();
-                    let said: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-                    let (status, extra, reply) = if said["method"] == "initialize" {
-                        (
-                            "200 OK",
-                            "Mcp-Session-Id: run-1\r\n",
-                            json!({"jsonrpc": "2.0", "id": 1, "result": {
-                                "protocolVersion": "2025-03-26",
-                                "capabilities": {},
-                                "serverInfo": {"name": "stand-in", "version": "1"},
-                            }})
-                            .to_string(),
-                        )
-                    } else if said["method"] == "tools/call" {
-                        (
-                            "200 OK",
-                            "",
-                            json!({"jsonrpc": "2.0", "id": 2, "result": {
-                                "content": [{"type": "text", "text": answer}],
-                                "isError": false,
-                            }})
-                            .to_string(),
-                        )
-                    } else if method == "POST" {
-                        ("202 Accepted", "", String::new())
-                    } else {
-                        ("200 OK", "", String::new())
+                    let Some(request) = take(&stream) else {
+                        continue;
                     };
-                    let mut stream = stream;
-                    write!(
-                        stream,
-                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra}\
-                         Content-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-                        reply.len()
-                    )
-                    .unwrap();
-                    taken.push(Taken {
-                        method,
-                        session,
-                        version,
-                        body,
-                    });
+                    if request.method == "GET" {
+                        reply(stream, "405 Method Not Allowed", "");
+                        continue;
+                    }
+                    let said: Value = serde_json::from_str(&request.body).unwrap_or(Value::Null);
+                    let result = match said["method"].as_str() {
+                        Some("initialize") => json!({
+                            "protocolVersion": "2025-03-26",
+                            "capabilities": {},
+                            "serverInfo": {"name": "stand-in", "version": "1"},
+                        }),
+                        Some("tools/call") => json!({
+                            "content": [{"type": "text", "text": answer}],
+                            "isError": false,
+                        }),
+                        _ => Value::Null,
+                    };
+                    if result.is_null() {
+                        reply(stream, "202 Accepted", "");
+                    } else {
+                        let session = if said["method"] == "initialize" {
+                            "\r\nMcp-Session-Id: run-1"
+                        } else {
+                            ""
+                        };
+                        reply(
+                            stream,
+                            &format!("200 OK\r\nContent-Type: application/json{session}"),
+                            &json!({"jsonrpc": "2.0", "id": said["id"], "result": result})
+                                .to_string(),
+                        );
+                    }
+                    let ended = request.method == "DELETE";
+                    taken.push(request);
+                    if ended {
+                        return taken;
+                    }
                 }
-                taken
             });
             (url, serving)
         }
 
-        /// The messages the gate sends a Station, fixed: the handshake, the call and the end of
-        /// the run, with the protocol revision the Station chose carried onward.
-        #[test]
-        fn the_gate_speaks_the_messages_fixed_for_it() {
-            let (url, serving) = endpoint(4, r#"[{"status":"approved","message":"go on"}]"#);
-            let client = GateClient::new(url, "token".to_owned(), (Duration::from_secs(20), 3));
-            let steps = [ActionScope {
+        fn a_step() -> [ActionScope; 1] {
+            [ActionScope {
                 kind: "push".to_owned(),
                 target: "origin:refs/heads/main".to_owned(),
-            }];
-            let answers = client.check(&steps).unwrap();
+            }]
+        }
+
+        /// What the gate sends a Station: the handshake, the call and the end of the run, with
+        /// the protocol revision the Station chose carried onward.
+        #[test]
+        fn the_gate_speaks_the_messages_fixed_for_it() {
+            let (url, serving) = endpoint(r#"[{"status":"approved","message":"go on"}]"#);
+            let client = GateClient::new(url, "token".to_owned(), (Duration::from_secs(20), 3));
+            let answers = client.check(&a_step()).unwrap();
             assert_eq!(
                 answers,
                 vec![("approved".to_owned(), Some("go on".to_owned()))]
@@ -904,12 +871,19 @@ mod client {
             let bodies: Vec<Value> = taken
                 .iter()
                 .take(3)
-                .map(|request| serde_json::from_str(&request.body).unwrap())
+                .map(|request| {
+                    let mut body: Value = serde_json::from_str(&request.body).unwrap();
+                    body.as_object_mut().unwrap().remove("id");
+                    if let Some(params) = body["params"].as_object_mut() {
+                        params.remove("_meta");
+                    }
+                    body
+                })
                 .collect();
             assert_eq!(
                 bodies,
                 [
-                    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                    json!({"jsonrpc": "2.0", "method": "initialize", "params": {
                         "protocolVersion": "2025-06-18",
                         "capabilities": {},
                         "clientInfo": {
@@ -918,7 +892,7 @@ mod client {
                         },
                     }}),
                     json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-                    json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                    json!({"jsonrpc": "2.0", "method": "tools/call", "params": {
                         "name": "check_approval",
                         "arguments": {"steps": [
                             {"kind": "push", "target": "origin:refs/heads/main"},
@@ -939,27 +913,69 @@ mod client {
             assert_eq!(
                 heads,
                 [
-                    ("POST", None, Some("2025-06-18")),
+                    ("POST", None, None),
                     ("POST", Some("run-1"), Some("2025-03-26")),
                     ("POST", Some("run-1"), Some("2025-03-26")),
                     ("DELETE", Some("run-1"), Some("2025-03-26")),
                 ]
             );
-            // The HTTP client writes the body indented; the members and their order are what is fixed.
-            let raw: Vec<String> = taken
-                .iter()
-                .take(3)
-                .map(|r| r.body.split_whitespace().collect())
-                .collect();
-            let version = env!("CARGO_PKG_VERSION");
+        }
+
+        /// What `check` says of an endpoint that answers every request with `head` and `body`.
+        fn refusal(head: String, body: &'static str) -> String {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for stream in listener.incoming().map_while(Result::ok) {
+                    if take(&stream).is_some() {
+                        reply(stream, &head, body);
+                    }
+                }
+            });
+            GateClient::for_endpoint(url, "the-token", Duration::from_secs(20))
+                .check(&a_step())
+                .unwrap_err()
+        }
+
+        #[test]
+        fn a_refusal_names_the_status_and_carries_neither_the_body_nor_the_token() {
+            for status in ["401 Unauthorized", "500 Internal Server Error"] {
+                assert_eq!(
+                    refusal(status.to_owned(), "you sent Bearer the-token"),
+                    format!("the Station's endpoint answered {status}")
+                );
+            }
+        }
+
+        #[test]
+        fn a_redirect_is_refused_and_not_followed() {
+            let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let location = format!("http://{}/mcp", elsewhere.local_addr().unwrap());
             assert_eq!(
-                raw,
-                [
-                    format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{{"name":"ai6-green-ink-gate","version":"{version}"}}}}}}"#),
-                    r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_owned(),
-                    r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"check_approval","arguments":{"steps":[{"kind":"push","target":"origin:refs/heads/main"}]}}}"#.to_owned(),
-                ]
+                refusal(
+                    format!("307 Temporary Redirect\r\nLocation: {location}"),
+                    ""
+                ),
+                "the Station's endpoint answered 307 Temporary Redirect"
             );
+            elsewhere.set_nonblocking(true).unwrap();
+            assert!(
+                elsewhere.accept().is_err(),
+                "nothing asked the other address"
+            );
+        }
+
+        #[test]
+        fn a_station_that_never_answers_holds_the_gate_no_longer_than_its_timeout() {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+            let client = GateClient::for_endpoint(url, "t", Duration::from_millis(200));
+            let asked = std::time::Instant::now();
+            assert_eq!(
+                client.check(&a_step()).unwrap_err(),
+                "the Station did not answer within 0.2 s"
+            );
+            assert!(asked.elapsed() < Duration::from_secs(10));
         }
     }
 }
