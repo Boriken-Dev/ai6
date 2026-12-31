@@ -386,6 +386,17 @@ impl Gateway {
             return Err(ApiError::unauthorized());
         }
         if !self.shared_station_token_accepted() {
+            // Asked by a person with the right token, not a Station: a certificate is no help.
+            if uri.path() == FIRST_START_ROUTE {
+                if !self.first_start_sign_in {
+                    return Err(ApiError::forbidden());
+                }
+                tracing::warn!("{FIRST_START_NEEDS_PASSWORD}");
+                return Err(ApiError::refused(
+                    StatusCode::UNAUTHORIZED,
+                    FIRST_START_NEEDS_PASSWORD.to_owned(),
+                ));
+            }
             if !self.station_auth.refused_said.swap(true, Ordering::Relaxed) {
                 tracing::warn!("{SHARED_TOKEN_REFUSED}");
             }
@@ -401,6 +412,15 @@ impl Gateway {
         Ok(StationCaller::Shared)
     }
 }
+
+/// The route `ai6ctl login --first-start` asks.
+const FIRST_START_ROUTE: &str = "/v1/station/first-start-access-tokens";
+
+/// What a first start's sign-in is told where the shared Station token it presents is not taken.
+pub(crate) const FIRST_START_NEEDS_PASSWORD: &str = "this gateway takes no shared Station token, \
+     so it gives no first-start sign-in: run `ai6ctl login --name NAME` on this host, NAME being \
+     the account that runs the gateway, with that account's password here (`sudo passwd NAME` \
+     gives it one)";
 
 /// What the gateway says, once, when it refuses the shared Station token.
 const SHARED_TOKEN_REFUSED: &str = "the shared Station token was refused: this gateway pins a \
