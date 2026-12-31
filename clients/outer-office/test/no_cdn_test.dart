@@ -1,9 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:outer_office/main.dart' show fontLicenses;
+import 'package:caney/licenses.dart' show addLicenses;
 
 /// Hosts the web app must not reach unless a deployment opts in.
 const cdnHosts = [
@@ -61,25 +62,17 @@ void main() {
     expect(none['fontFallbackBaseUrl'], fallbackBase);
   });
 
-  test('every fallback font has a place under the default base', () {
-    final manifest = jsonDecode(
-      File('tool/cdn_files.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
-    final files = (manifest['files'] as List<dynamic>)
-        .cast<Map<String, dynamic>>();
-    final fonts = files.where((file) => file['host'] == 'fonts.gstatic.com');
-    final engine = files.where((file) => file['host'] == 'www.gstatic.com');
+  test('every fallback font is listed with its digest', () {
+    final fonts = {
+      for (final line in File('tool/fonts.sha256').readAsLinesSync())
+        line.substring(66): line.substring(0, 64),
+    };
     expect(fonts.length, greaterThan(700));
-    expect(engine, isNotEmpty);
-    expect(files.length, fonts.length + engine.length);
-    for (final font in fonts) {
-      final path = font['path'] as String;
-      expect(path, startsWith('/s/'));
-      expect(font['serve'], '$fallbackBase${path.substring(3)}');
-      expect(font['licence'], 'OFL-1.1');
-      expect(font['sha256'], matches(RegExp(r'^[0-9a-f]{64}$')));
+    for (final digest in fonts.values) {
+      expect(digest, matches(RegExp(r'^[0-9a-f]{64}$')));
     }
     for (final family in [
+      'roboto/',
       'notosans/',
       'notosansarabic/',
       'notosanshebrew/',
@@ -92,17 +85,24 @@ void main() {
       'notocoloremoji/',
     ]) {
       expect(
-        fonts.where(
-          (font) => (font['path'] as String).startsWith('/s/$family'),
-        ),
+        fonts.keys.where((path) => path.startsWith(family)),
         isNotEmpty,
         reason: family,
       );
     }
+  });
+
+  test('each engine listed has its own files, and only engines are listed', () {
+    final manifest = jsonDecode(
+      File('tool/cdn_files.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final files = (manifest['files'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
     final revisions = (manifest['engine_revisions'] as List<dynamic>)
         .cast<String>();
     expect(revisions, isNotEmpty);
-    for (final file in engine) {
+    for (final file in files) {
+      expect(file['host'], 'www.gstatic.com');
       expect(
         revisions.where(
           (revision) => (file['path'] as String).startsWith(
@@ -113,11 +113,10 @@ void main() {
         reason: '${file['path']} belongs to one engine listed',
       );
       expect(file['licence'], 'BSD-3-Clause');
-      expect(file.containsKey('serve'), isFalse);
     }
     for (final revision in revisions) {
       expect(
-        engine.where(
+        files.where(
           (file) => (file['path'] as String).startsWith(
             '/flutter-canvaskit/$revision/',
           ),
@@ -158,27 +157,23 @@ void main() {
       (family) => family['family'] == 'Cinzel',
     );
     expect(cinzel['fonts'], hasLength(2));
+    LicenseRegistry.reset();
+    addLicenses('assets/native_notices.txt');
+    final named = [
+      for (final entry in await LicenseRegistry.licenses.toList())
+        ...entry.packages,
+    ];
     expect(
-      await rootBundle.loadString('assets/fonts/LICENSE-Cinzel.txt'),
-      contains('SIL Open Font License, Version 1.1'),
-    );
-    expect(
-      await rootBundle.loadString('assets/fonts/LICENSE-Roboto.txt'),
-      contains('Apache License'),
-    );
-    expect(
-      await rootBundle.loadString('assets/fonts/LICENSE-Noto.txt'),
-      contains('SIL Open Font License, Version 1.1'),
-    );
-    final web = await fontLicenses(web: true).toList();
-    expect(
-      [for (final entry in web) ...entry.packages],
-      ['Roboto', 'Cinzel', 'Source Code Pro', 'Noto fonts'],
-    );
-    final desktop = await fontLicenses(web: false).toList();
-    expect(
-      [for (final entry in desktop) ...entry.packages],
-      ['Roboto', 'Cinzel', 'Source Code Pro'],
+      named,
+      containsAll([
+        'Roboto',
+        'Cinzel',
+        'Source Code Pro',
+        'Noto fonts',
+        // Crates of the native libraries and of the web module.
+        'guatiao',
+        'guatiao-serde',
+      ]),
     );
     expect(
       File('pubspec.lock').readAsStringSync(),
@@ -201,19 +196,9 @@ void main() {
         expect(index, isNot(contains(host)), reason: host);
       }
       // tool/cdn_files.dart fill puts the fallback fonts into the build.
-      final manifest = jsonDecode(
-        File('tool/cdn_files.json').readAsStringSync(),
-      ) as Map<String, dynamic>;
-      for (final file
-          in (manifest['files'] as List<dynamic>)
-              .cast<Map<String, dynamic>>()) {
-        if (file['serve'] case final String serve) {
-          expect(
-            File('build/web/$serve').lengthSync(),
-            file['bytes'],
-            reason: serve,
-          );
-        }
+      for (final line in File('tool/fonts.sha256').readAsLinesSync()) {
+        final font = 'build/web/assets/fonts/fallback/${line.substring(66)}';
+        expect(File(font).existsSync(), isTrue, reason: font);
       }
     },
     skip: built.existsSync()

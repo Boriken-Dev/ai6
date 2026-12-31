@@ -130,10 +130,8 @@ flutter:
     - assets/brand/outer-office-mark.png
     - assets/brand/outer-office-notice.png
     - assets/record_forms.json
-    - assets/fonts/LICENSE-Cinzel.txt
-    - assets/fonts/LICENSE-Noto.txt
-    - assets/fonts/LICENSE-Roboto.txt
-    - assets/fonts/LICENSE-SourceCodePro.txt
+    # The licences of the native crates and the fonts.
+    - assets/native_notices.txt
     # The terminal's face, loaded with the first terminal and not before: an asset, since a web
     # page fetches every declared font at its start.
     - assets/fonts/SourceCodePro-Regular.otf

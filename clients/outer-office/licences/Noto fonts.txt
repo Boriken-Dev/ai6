@@ -1,4 +1,4 @@
-Noto fallback fonts (the files tool/cdn_files.json lists from fonts.gstatic.com)
+Noto fallback fonts (the files tool/fonts.sha256 lists, from fonts.gstatic.com)
 
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts)
 Copyright 2021 Google Inc. All Rights Reserved. (Noto Color Emoji)

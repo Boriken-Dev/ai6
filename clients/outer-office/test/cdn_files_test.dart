@@ -8,16 +8,14 @@ import '../tool/cdn_files.dart' as cdn;
 
 final locked = 'a' * 40;
 final other = 'b' * 40;
-const fontPath = '/s/notosans/v1/slice.woff2';
 
 void main() {
   late Directory root;
   late String web;
-  late String deps;
   late String manifest;
   final warnings = <String>[];
+  final placed = <(String, String?)>[];
   final engineBytes = utf8.encode('the locked engine');
-  final fontBytes = utf8.encode('a font');
 
   String digest(List<int> bytes) => sha256.convert(bytes).toString();
 
@@ -30,7 +28,7 @@ void main() {
   };
 
   /// A build of engine [revision], and a list of [engines] in which each has its own
-  /// `canvaskit.wasm` and the font serves them all.
+  /// `canvaskit.wasm`.
   void lay({required String revision, required List<String> engines}) {
     File('$web/flutter_bootstrap.js')
       ..createSync(recursive: true)
@@ -40,21 +38,10 @@ void main() {
     File('$web/canvaskit/canvaskit.wasm')
       ..createSync(recursive: true)
       ..writeAsBytesSync(engineBytes);
-    File('$deps/cdn/fonts.gstatic.com$fontPath')
-      ..createSync(recursive: true)
-      ..writeAsBytesSync(fontBytes);
     File(manifest).writeAsStringSync(
       jsonEncode({
         'engine_revisions': engines,
         'files': [
-          {
-            'host': cdn.fontsHost,
-            'path': fontPath,
-            'sha256': digest(fontBytes),
-            'bytes': fontBytes.length,
-            'licence': 'OFL-1.1',
-            'serve': '${cdn.fallbackBase}${fontPath.substring(3)}',
-          },
           for (final engine in engines)
             engineFile(
               engine,
@@ -65,21 +52,21 @@ void main() {
     );
   }
 
+  // The fonts are `caney:fonts`' own work: what is asked of it is recorded.
   Future<void> fill() => cdn.fill(
     web: web,
-    deps: deps,
+    deps: 'deps',
     manifestFile: manifest,
     warn: warnings.add,
+    fonts: (web, deps) async => placed.add((web, deps)),
   );
-
-  File served() => File('$web/${cdn.fallbackBase}${fontPath.substring(3)}');
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('cdn_files_test');
     web = '${root.path}/web';
-    deps = '${root.path}/deps';
     manifest = '${root.path}/cdn_files.json';
     warnings.clear();
+    placed.clear();
   });
   tearDown(() => root.deleteSync(recursive: true));
 
@@ -89,7 +76,7 @@ void main() {
       lay(revision: locked, engines: [locked, other]);
       await fill();
       expect(warnings, isEmpty);
-      expect(served().readAsBytesSync(), fontBytes);
+      expect(placed, [(web, 'deps')]);
     },
   );
 
@@ -97,6 +84,7 @@ void main() {
     lay(revision: locked, engines: [locked, other]);
     File('$web/canvaskit/canvaskit.wasm').writeAsStringSync('changed');
     await expectLater(fill(), throwsA(isA<cdn.CdnFileError>()));
+    expect(placed, isEmpty);
   });
 
   test('a build of an engine not listed fills with one warning', () async {
@@ -104,7 +92,7 @@ void main() {
     await fill();
     expect(warnings, hasLength(1));
     expect(warnings.single, contains('c' * 40));
-    expect(served().readAsBytesSync(), fontBytes);
+    expect(placed, hasLength(1));
   });
 
   test('an engine listed with no files of its own is refused', () async {
@@ -113,6 +101,14 @@ void main() {
     (listed['files'] as List).removeLast();
     File(manifest).writeAsStringSync(jsonEncode(listed));
     await expectLater(fill(), throwsA(isA<cdn.CdnFileError>()));
+  });
+
+  test('the fonts\' list names each file of the fonts\' host', () {
+    File('${root.path}/fonts.sha256')
+        .writeAsStringSync('${'d' * 64}  notosans/v1/slice.woff2\n');
+    final file = cdn.fontFiles('${root.path}/fonts.sha256').single;
+    expect(file.url.toString(), 'https://fonts.gstatic.com/s/notosans/v1/slice.woff2');
+    expect(file.sha256, 'd' * 64);
   });
 
   test('a list naming one engine_revision is refused', () {
