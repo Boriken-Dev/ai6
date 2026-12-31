@@ -321,8 +321,8 @@ impl Desk {
         }
     }
 
-    /// Whether the Operation's charge decides a request of `kind` first: the Operation keeps a
-    /// charge, its settings give the kind to it (and not to a person), and the effective policy
+    /// Whether a charge decides a request of `kind` first: one keeps the Operation, the
+    /// Operation's settings give the kind to it (and not to a person), and the effective policy
     /// accepts that choice.
     fn charge_decides(
         &self,
@@ -330,10 +330,7 @@ impl Desk {
         kind: &str,
     ) -> bool {
         operation.green_ink.charge_decides(kind)
-            && self.state.roster.charges().contains_key(
-                &crate::directorates::m::charges::ChargeScope::Operation(operation.id.clone())
-                    .to_string(),
-            )
+            && self.state.roster.charge_keeper(&operation.id).is_some()
             && self.state.config.effective_policy().accepts_operation(
                 &crate::directorates::m::policies::OperationKeys::of(operation),
                 "green_ink.charge_decides",

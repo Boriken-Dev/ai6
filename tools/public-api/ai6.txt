@@ -4058,9 +4058,12 @@ pub fn ai6::directorates::m::roster::Roster::agents_for_operation(&self, &str) -
 pub fn ai6::directorates::m::roster::Roster::assistant(&self) -> &ai6::directorates::m::assistant::AssistantSettings
 pub fn ai6::directorates::m::roster::Roster::builder() -> ai6::directorates::m::roster::RosterBuilder
 pub fn ai6::directorates::m::roster::Roster::charges(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::charges::Charge>
+pub fn ai6::directorates::m::roster::Roster::charge_keeper(&self, &str) -> core::option::Option<&str>
+pub fn ai6::directorates::m::roster::Roster::charge_keeps(&self, &str) -> alloc::vec::Vec<&str>
 pub fn ai6::directorates::m::roster::Roster::check_agents(&self) -> core::result::Result<(), ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::children(&self, &str) -> alloc::vec::Vec<&str>
 pub fn ai6::directorates::m::roster::Roster::from_parts(impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::Operation>, impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::Agent>, impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::AgentRole>, ai6::directorates::m::cover::Covers) -> core::result::Result<Self, ai6::directorates::m::roster::RosterError>
+pub fn ai6::directorates::m::roster::Roster::keeping_charge(&self, &str) -> core::option::Option<&ai6::directorates::m::charges::Charge>
 pub fn ai6::directorates::m::roster::Roster::lineage(&self, &str) -> alloc::vec::Vec<&str>
 pub fn ai6::directorates::m::roster::Roster::locked_above(&self, &str, &str) -> bool
 pub fn ai6::directorates::m::roster::Roster::map_operation_paths(&mut self, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>)
@@ -10035,6 +10038,7 @@ pub fn ai6::CableRelayBuilder::build(self) -> ai6::CableRelay
 pub fn ai6::CableRelayBuilder::clock(self, impl core::ops::function::Fn() -> f64 + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ai6::CableRelayBuilder::cross_operation(self, ai6::directorates::registry::cables::CrossOperation) -> Self
 pub fn ai6::CableRelayBuilder::durable_audit(self, impl core::ops::function::Fn(&ai6::CableAuditRecord) -> core::result::Result<(), alloc::string::String> + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn ai6::CableRelayBuilder::keeps(self, impl core::ops::function::Fn(&str, &str, &str) -> bool + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ai6::CableRelayBuilder::limits(self, usize, f64, u32, f64, u32) -> core::result::Result<Self, ai6::directorates::registry::cables::CableError>
 pub fn ai6::CableRelayBuilder::lineage(self, impl core::ops::function::Fn(&str) -> alloc::vec::Vec<alloc::string::String> + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ai6::CableRelayBuilder::message_limits(self, (ai6_api::limit::Limit, ai6::bounds::TimeLimit, ai6::bounds::Seconds)) -> core::result::Result<Self, ai6::directorates::registry::cables::CableError>
@@ -12125,7 +12129,7 @@ pub ai6::directorates::registry::products::ProductRun::wait: core::option::Optio
 pub const ai6::directorates::registry::products::CUT_MARKER: &str
 pub fn ai6::directorates::registry::products::mission_product(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::store::FiledBrief, ai6_api::limit::Limit) -> ai6::directorates::registry::products::MissionProduct
 pub fn ai6::directorates::registry::products::mission_status(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::store::FiledBrief) -> ai6::directorates::registry::products::MissionStatus
-pub fn ai6::directorates::registry::products::product_run(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::products::ProductRun>>
+pub fn ai6::directorates::registry::products::product_run(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, f64, core::option::Option<&ai6::directorates::m::roster::Roster>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::products::ProductRun>>
 pub mod ai6::directorates::registry::purge
 pub mod ai6::directorates::registry::purge::kinds
 pub const ai6::directorates::registry::purge::kinds::APPROVALS: &str
@@ -12790,6 +12794,7 @@ pub struct ai6::directorates::registry::run_waits::RunWaits<'a>
 impl<'a> ai6::directorates::registry::run_waits::RunWaits<'a>
 pub fn ai6::directorates::registry::run_waits::RunWaits<'a>::new(&'a dyn ai6::directorates::registry::backend::RegistryBackend, f64) -> Self
 pub fn ai6::directorates::registry::run_waits::RunWaits<'a>::of(&self, &[ai6::directorates::registry::runs::RunRecord]) -> core::option::Option<ai6::directorates::registry::run_waits::RunWait>
+pub fn ai6::directorates::registry::run_waits::RunWaits<'a>::roster(self, core::option::Option<&'a ai6::directorates::m::roster::Roster>) -> Self
 pub mod ai6::directorates::registry::runs
 #[non_exhaustive] pub enum ai6::directorates::registry::runs::Freshness
 pub ai6::directorates::registry::runs::Freshness::Before
@@ -23233,6 +23238,7 @@ pub fn ai6::CableRelayBuilder::build(self) -> ai6::CableRelay
 pub fn ai6::CableRelayBuilder::clock(self, impl core::ops::function::Fn() -> f64 + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ai6::CableRelayBuilder::cross_operation(self, ai6::directorates::registry::cables::CrossOperation) -> Self
 pub fn ai6::CableRelayBuilder::durable_audit(self, impl core::ops::function::Fn(&ai6::CableAuditRecord) -> core::result::Result<(), alloc::string::String> + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn ai6::CableRelayBuilder::keeps(self, impl core::ops::function::Fn(&str, &str, &str) -> bool + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ai6::CableRelayBuilder::limits(self, usize, f64, u32, f64, u32) -> core::result::Result<Self, ai6::directorates::registry::cables::CableError>
 pub fn ai6::CableRelayBuilder::lineage(self, impl core::ops::function::Fn(&str) -> alloc::vec::Vec<alloc::string::String> + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ai6::CableRelayBuilder::message_limits(self, (ai6_api::limit::Limit, ai6::bounds::TimeLimit, ai6::bounds::Seconds)) -> core::result::Result<Self, ai6::directorates::registry::cables::CableError>
@@ -25649,9 +25655,12 @@ pub fn ai6::directorates::m::roster::Roster::agents_for_operation(&self, &str) -
 pub fn ai6::directorates::m::roster::Roster::assistant(&self) -> &ai6::directorates::m::assistant::AssistantSettings
 pub fn ai6::directorates::m::roster::Roster::builder() -> ai6::directorates::m::roster::RosterBuilder
 pub fn ai6::directorates::m::roster::Roster::charges(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::charges::Charge>
+pub fn ai6::directorates::m::roster::Roster::charge_keeper(&self, &str) -> core::option::Option<&str>
+pub fn ai6::directorates::m::roster::Roster::charge_keeps(&self, &str) -> alloc::vec::Vec<&str>
 pub fn ai6::directorates::m::roster::Roster::check_agents(&self) -> core::result::Result<(), ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::children(&self, &str) -> alloc::vec::Vec<&str>
 pub fn ai6::directorates::m::roster::Roster::from_parts(impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::Operation>, impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::Agent>, impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::AgentRole>, ai6::directorates::m::cover::Covers) -> core::result::Result<Self, ai6::directorates::m::roster::RosterError>
+pub fn ai6::directorates::m::roster::Roster::keeping_charge(&self, &str) -> core::option::Option<&ai6::directorates::m::charges::Charge>
 pub fn ai6::directorates::m::roster::Roster::lineage(&self, &str) -> alloc::vec::Vec<&str>
 pub fn ai6::directorates::m::roster::Roster::locked_above(&self, &str, &str) -> bool
 pub fn ai6::directorates::m::roster::Roster::map_operation_paths(&mut self, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>)
@@ -26057,6 +26066,7 @@ pub struct ai6::RunWaits<'a>
 impl<'a> ai6::directorates::registry::run_waits::RunWaits<'a>
 pub fn ai6::directorates::registry::run_waits::RunWaits<'a>::new(&'a dyn ai6::directorates::registry::backend::RegistryBackend, f64) -> Self
 pub fn ai6::directorates::registry::run_waits::RunWaits<'a>::of(&self, &[ai6::directorates::registry::runs::RunRecord]) -> core::option::Option<ai6::directorates::registry::run_waits::RunWait>
+pub fn ai6::directorates::registry::run_waits::RunWaits<'a>::roster(self, core::option::Option<&'a ai6::directorates::m::roster::Roster>) -> Self
 #[non_exhaustive] pub struct ai6::RunnerSettings
 pub ai6::RunnerSettings::command: core::option::Option<alloc::string::String>
 pub ai6::RunnerSettings::connect_timeout_ms: core::option::Option<u64>

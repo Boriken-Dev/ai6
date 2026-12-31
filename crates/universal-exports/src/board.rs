@@ -501,6 +501,7 @@ pub(super) async fn mission_detail(
     if let Some(registry) = gateway.registry.clone() {
         let (operation, mission_id) = (mission.operation_id.clone(), mission.mission_id.clone());
         let now = unix_timestamp()?;
+        let roster = gateway.roster.clone();
         let (usage, wait, mut attempts) = tokio::task::spawn_blocking(move || {
             let records: Vec<_> = registry
                 .mission_runs(&mission_id)?
@@ -512,7 +513,10 @@ pub(super) async fn mission_detail(
                         .is_none_or(|scope| scope == operation)
                 })
                 .collect();
-            let wait = ai6::RunWaits::new(registry.as_ref(), now).of(&records);
+            let roster = roster.as_deref().and_then(crate::roster::roster_of);
+            let wait = ai6::RunWaits::new(registry.as_ref(), now)
+                .roster(roster.as_ref())
+                .of(&records);
             let mut attempts = runs_by_mission(records);
             for attempt in attempts.get_mut(&mission_id).into_iter().flatten() {
                 attempt.final_report = registry

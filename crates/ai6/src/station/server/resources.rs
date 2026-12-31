@@ -287,6 +287,8 @@ fn is_once(count: &u32) -> bool {
 /// A request as the 00 Agent's tool takes it.
 #[cfg(feature = "cables-mcp")]
 pub(super) struct Asked {
+    /// The Operation asked for, one the charge keeps; its own when `None`.
+    pub(super) operation: Option<String>,
     pub(super) kind: String,
     pub(super) name: Option<String>,
     pub(super) detail: Option<String>,
@@ -340,14 +342,18 @@ impl ResourceDesk {
         }
     }
 
-    /// Asks a Station for what the Operation needs. The answer comes as a wake of this charge.
-    /// Blocks.
+    /// Asks a Station for what an Operation the charge keeps needs, its own unless another is
+    /// named. The answer comes as a wake of this charge. Blocks.
     pub(super) fn ask(&self, asked: Asked) -> Result<Asking, String> {
         self.admit()?;
-        let operation = self
+        let own = self
             .scope
             .operation()
             .ok_or("only an Operation's 00 Agent in charge asks a Station for resources")?;
+        let operation = asked.operation.as_deref().unwrap_or(own);
+        if !super::charges::area::keeps(&self.state.current().roster, own, operation) {
+            return Err(format!("Operation {operation:?} is not one you keep"));
+        }
         if !KINDS.contains(&asked.kind.as_str()) {
             return Err(format!(
                 "{:?} is not a request kind: use {KINDS:?}",
@@ -520,7 +526,8 @@ pub(super) fn answer(
             answering.request, answering.operation
         ));
     }
-    let target = ChargeScope::Operation(answering.operation.clone());
+    // Whoever keeps the Operation now is the one to hear it.
+    let target = super::charges::unowned::keeper_scope(state, &answering.operation);
     let verdict = check(
         state,
         &answering.operation,

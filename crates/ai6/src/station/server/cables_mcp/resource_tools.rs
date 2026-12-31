@@ -27,6 +27,8 @@ struct RequestArgs {
     detail: Option<String>,
     /// The Station to ask; the Station running your charge when left out.
     station: Option<String>,
+    /// The Operation you ask for, one you keep; your own when left out.
+    operation: Option<String>,
     /// Stable retry key; asking again with it is the same request.
     idempotency_key: Option<String>,
 }
@@ -77,6 +79,7 @@ impl CableTools {
     async fn request_resources(&self, Parameters(args): Parameters<RequestArgs>) -> String {
         self.with_resources(move |desk| {
             desk.ask(Asked {
+                operation: args.operation,
                 kind: args.kind,
                 name: args.name,
                 detail: args.detail,

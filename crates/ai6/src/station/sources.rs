@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use crate::directorates::m::charges::ChargeScope;
 use crate::directorates::m::cover::Disclosure;
 use crate::directorates::m::intake::SourceIntake;
 use crate::directorates::m::roster::{Operation, Roster};
@@ -2740,8 +2739,9 @@ impl SourceDesk {
         self
     }
 
-    /// How an Operation's items are taken: reported to its charge Agent through the Cable relay,
-    /// or held for a person when it has no charge Agent or this desk has no relay.
+    /// How an Operation's items are taken: reported to the Agent of the charge that keeps it
+    /// through the Cable relay, or held for a person when no charge does or this desk has no
+    /// relay.
     pub(crate) fn notify_for<'a>(
         &'a self,
         roster: &'a Roster,
@@ -2749,8 +2749,7 @@ impl SourceDesk {
     ) -> Option<Box<Notifier<'a>>> {
         let relay = self.cables.as_ref()?;
         let agent = roster
-            .charges()
-            .get(&ChargeScope::Operation(operation.id.clone()).to_string())
+            .keeping_charge(&operation.id)
             .map(|charge| charge.settings.agent.as_str())?;
         Some(Box::new(move |instance: &str, body: &str, key: &str| {
             let from = CablePrincipal::try_new(

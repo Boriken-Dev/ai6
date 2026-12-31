@@ -168,23 +168,30 @@ fn check_repositories(check: &mut PolicyCheck, snapshot: &ConfigSnapshot) {
     }
 }
 
-/// A notice for each Operation with no charge of its own: one may be left so on purpose, or an
-/// apply that set no ceiling of `00` left it so.
+/// A notice for each Operation with no charge of its own, saying which charge above keeps it or
+/// that none does: one may be left so on purpose, or an apply that set no ceiling of `00` left it
+/// so.
 fn check_uncharged_operations(check: &mut PolicyCheck, snapshot: &ConfigSnapshot) {
-    let charges = snapshot.roster.charges();
     for operation in snapshot.roster.operations() {
         let scope = ChargeScope::Operation(operation.id.clone()).to_string();
-        if !charges.contains_key(&scope) {
-            check.notices.push(
-                SettingsNotice::fallback(NoticeKind::Unavailable, "charge").detail(format!(
-                    "Operation {} has no charge of its own, so nobody keeps it: M only verifies its \
-                     Missions, once one has waited M's `stuck_verifying_after`; add a \
-                     `[charge.\"{scope}\"]` record, whose Agent holds `00` there, so the \
-                     Operation's `clearance` must be `00` (it is {})",
-                    operation.id, operation.clearance,
-                )),
-            );
-        }
+        let said = match snapshot.roster.charge_keeper(&operation.id) {
+            Some(keeper) if keeper == operation.id => continue,
+            Some(keeper) => format!(
+                "Operation {} has no charge of its own: kept by {}",
+                operation.id,
+                ChargeScope::Operation(keeper.to_owned()),
+            ),
+            None => format!(
+                "Operation {} has no charge of its own and none above it has one, so nobody keeps \
+                 it: M only verifies its Missions, once one has waited M's `stuck_verifying_after`; \
+                 add a `[charge.\"{scope}\"]` record, whose Agent holds `00` there, so the \
+                 Operation's `clearance` must be `00` (it is {})",
+                operation.id, operation.clearance,
+            ),
+        };
+        check
+            .notices
+            .push(SettingsNotice::fallback(NoticeKind::Unavailable, "charge").detail(said));
     }
 }
 

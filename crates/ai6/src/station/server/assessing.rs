@@ -30,11 +30,10 @@ use crate::station::sources::note_untold;
 /// retry_untold_every` gives no time.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
 
-/// What becomes of a request of `operation` that names no mode and expires undecided: its
-/// charge's `default_on_expiry`.
+/// What becomes of a request of `operation` that names no mode and expires undecided: the
+/// `default_on_expiry` of the charge that keeps it.
 pub(super) fn default_on_expiry(state: &DaemonState, operation: &str) -> OnExpiry {
-    let scope = ChargeScope::Operation(operation.to_owned());
-    let charge = state.roster.charges().get(&scope.to_string());
+    let charge = state.roster.keeping_charge(operation);
     let mode = charge.map_or(ChargeDefinition::DEFAULTS.default_on_expiry, |charge| {
         charge.settings.default_on_expiry
     });
@@ -158,12 +157,11 @@ fn reopened_notice(report: &Report) -> String {
     serde_json::to_string(&notice).unwrap_or_default()
 }
 
-/// The Agent of the charge of `operation`; `None` when it has no charge.
+/// The Agent of the charge that keeps `operation`; `None` when none does.
 fn charge_agent(state: &DaemonState, operation: &str) -> Option<String> {
     state
         .roster
-        .charges()
-        .get(&ChargeScope::Operation(operation.to_owned()).to_string())
+        .keeping_charge(operation)
         .map(|charge| charge.settings.agent.clone())
 }
 
@@ -317,12 +315,14 @@ fn untold_reports(state: &DaemonState) -> std::io::Result<Vec<(Report, f64)>> {
     }
 }
 
-/// The Operations whose charge this Station could not tell of a Report: one each, with every cause
-/// and the first Report it kept back.
+/// The charges this Station could not tell of a Report: one each, with every cause and the first
+/// Report it kept back.
 pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
+    let roster = state.current().roster;
     let mut operations: BTreeMap<String, (usize, BTreeMap<String, String>)> = BTreeMap::new();
     for (report, (operation, cause)) in &state.charges.notices.held().failing {
-        let (count, causes) = operations.entry(operation.clone()).or_default();
+        let keeper = roster.charge_keeper(operation).unwrap_or(operation);
+        let (count, causes) = operations.entry(keeper.to_owned()).or_default();
         *count += 1;
         causes
             .entry(cause.clone())

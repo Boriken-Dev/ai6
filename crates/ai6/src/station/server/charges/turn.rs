@@ -205,15 +205,23 @@ fn acted(live: &Live, seat: Seat, ended: &str) -> bool {
     true
 }
 
-/// What the charge is told of itself, at every start and resume.
-fn standing(scope: &ChargeScope, tools: &str, faults: Option<&str>) -> String {
+/// What the charge is told of itself, at every start and resume. `below` names the Operations it
+/// keeps besides its own.
+fn standing(scope: &ChargeScope, below: &[String], tools: &str, faults: Option<&str>) -> String {
     let area = match scope {
         ChargeScope::M => "the whole deployment: its Stations and their health, Sources, standing \
                           orders, controls and placement"
             .to_owned(),
-        ChargeScope::Operation(operation) => format!(
+        ChargeScope::Operation(operation) if below.is_empty() => format!(
             "Operation {operation}: its Missions progressing and those waiting to be verified, \
              and its Cables"
+        ),
+        ChargeScope::Operation(operation) => format!(
+            "Operation {operation}: its Missions progressing and those waiting to be verified, \
+             and its Cables; and the same of each Operation below it with no charge of its own, \
+             now {}. Where this and your tools say your Operation they mean each of these: an \
+             event names the one it is about, and a tool that takes `operation` takes one of them",
+            below.join(", ")
         ),
         ChargeScope::Station(station) => format!(
             "Station {station}: whether it runs well and can provide Agents and resources, its \
@@ -681,6 +689,9 @@ fn open(
     context.push(match seat {
         Seat::Charge => standing(
             scope,
+            &scope.operation().map_or_else(Vec::new, |own| {
+                super::area::kept(&state.current().roster, own).split_off(1)
+            }),
             &tools,
             state.station.limits().scheduler.faults_operation.as_deref(),
         ),

@@ -12,6 +12,7 @@ use super::charges::ChargeRecord;
 use super::runs::{RunRecord, RunStatus, holds_verification};
 use crate::Degradation;
 use crate::directorates::m::charges::{ChargeScope, M_SCOPE};
+use crate::directorates::m::roster::Roster;
 use crate::wire::times::moment;
 
 /// The audit action of a Mission sent up from the charge that had it.
@@ -120,6 +121,7 @@ struct Checkers {
 pub struct RunWaits<'a> {
     registry: &'a dyn RegistryBackend,
     now: f64,
+    roster: Option<&'a Roster>,
     checkers: OnceCell<Checkers>,
 }
 
@@ -129,8 +131,17 @@ impl<'a> RunWaits<'a> {
         Self {
             registry,
             now,
+            roster: None,
             checkers: OnceCell::new(),
         }
+    }
+
+    /// Takes the charge that keeps each Run's Operation from `roster`, an ancestor's where the
+    /// Operation has none of its own; without it only the Operation's own charge is one.
+    #[must_use]
+    pub fn roster(mut self, roster: Option<&'a Roster>) -> Self {
+        self.roster = roster;
+        self
     }
 
     /// What the Mission whose Runs are `runs` waits for: a check of the newest Run that ended
@@ -189,7 +200,8 @@ impl<'a> RunWaits<'a> {
         if known.handed.contains(&Handoff::M.target(run)) {
             return known.able(M_SCOPE, self.now).map_err(|(why, _)| why);
         }
-        let own = ChargeScope::Operation(operation.clone()).to_string();
+        let keeper = self.roster.and_then(|roster| roster.charge_keeper(operation));
+        let own = ChargeScope::Operation(keeper.unwrap_or(operation).to_owned()).to_string();
         // M's charge covers for a charge nothing runs, and not for one that is only out of room.
         known.able(&own, self.now).or_else(|(why, unkept)| {
             if unkept && let Ok(scope) = known.able(M_SCOPE, self.now) {

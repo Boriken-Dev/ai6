@@ -1818,6 +1818,35 @@ fn config_check_passes_a_station_kept_by_the_template() {
     );
 }
 
+/// An Operation below one with a charge is kept by it, not by nobody.
+#[test]
+fn config_check_says_which_charge_keeps_an_operation() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "id = \"hq-1\"\n");
+    let charges = format!("{M_AND_TEMPLATE}[charge.\"operation:G\"]\nagent = \"007\"\n");
+    write_charges(dir.path(), &charges);
+    // An Operation's charge is kept by an Agent that holds `00`.
+    std::fs::write(
+        dir.path().join("agents.toml"),
+        "[agent.007]\nhandler = \"mock-agent\"\nclearance = \"00\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("operations.toml"),
+        "[operation.G]\nclearance = \"00\"\n[operation.H]\nparent = \"G\"\n",
+    )
+    .unwrap();
+    let output = ai6()
+        .args(["config", "check", "--config"])
+        .arg(&file)
+        .output()
+        .expect("the AI6 command should start");
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("kept by operation:G"), "{said}");
+    assert!(!said.contains("nobody keeps it"), "{said}");
+}
+
 /// An Operation nobody keeps and a policy that lets nobody add a factor are said, and stop nothing.
 #[test]
 fn config_check_names_an_operation_with_no_charge_and_a_policy_that_enrols_nobody() {

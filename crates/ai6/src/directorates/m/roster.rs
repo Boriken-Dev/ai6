@@ -2067,6 +2067,35 @@ impl Roster {
         subtree
     }
 
+    /// The Operation whose charge keeps `operation`: itself when it has a charge record, else its
+    /// nearest ancestor that has one. `None` leaves it to M.
+    pub fn charge_keeper(&self, operation: &str) -> Option<&str> {
+        let operation = self.operation(operation).ok()?;
+        std::iter::once(operation.id.as_str())
+            .chain(self.lineage(&operation.id))
+            .find(|id| self.charge_of(id).is_some())
+    }
+
+    /// The charge record that keeps `operation`, the one of [`charge_keeper`](Self::charge_keeper).
+    pub fn keeping_charge(&self, operation: &str) -> Option<&Charge> {
+        self.charge_of(self.charge_keeper(operation)?)
+    }
+
+    /// The Operations the charge of `operation` keeps: its own first, then those below it down
+    /// to, and not beyond, one with a charge of its own. Empty when it has no charge.
+    pub fn charge_keeps(&self, operation: &str) -> Vec<&str> {
+        let mut kept = self.subtree(operation);
+        if let Some(&own) = kept.first() {
+            kept.retain(|id| self.charge_keeper(id) == Some(own));
+        }
+        kept
+    }
+
+    fn charge_of(&self, operation: &str) -> Option<&Charge> {
+        self.charges
+            .get(&ChargeScope::Operation(operation.to_owned()).to_string())
+    }
+
     /// Refuses a parent that is not registered, a cycle of parents, or a tree deeper than
     /// the roster settings allow.
     fn check_tree(&self) -> Result<(), RosterError> {

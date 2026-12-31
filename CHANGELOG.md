@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **An Operation with no charge of its own is kept by the nearest charge above it.** That charge is woken for its Missions that end, held briefs, green ink requests, questions, Reports, Source items and stuck work, takes the Cables sent to it, and decides them with its own clearance under the Operation's own settings. A charge record added to the Operation takes the open work over. `ai6 config check` and Outer Office say which charge keeps it; M covers only an Operation with no charge at or above it.
 - **An answer is one line of the Run ledger, not one for each piece it streamed in.** The Station joins a Run's pieces for up to `[ledger] join_wait` (2 seconds) or `join_bytes` (16 KiB); a tool call, a permission, the end of a turn or Run and a Station's stop write them first. People attached to the Run get each piece as before. Rows already stored stay as they are.
 
 - **The Account Pools page is Accounts,** with the tabs Logins, Pools, Usage and Configuration. Each login and each pool has its own menu to add, edit, rename, move and remove it.

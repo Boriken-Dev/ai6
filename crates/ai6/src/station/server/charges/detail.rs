@@ -88,6 +88,8 @@ pub(in crate::station::server) enum Control {
 /// it cannot with `approval_not_enacted`.
 #[derive(Debug, Clone, Serialize)]
 pub(in crate::station::server) struct ApprovalDecided {
+    /// The Operation it is in: the charge's own, or one below it that it keeps.
+    pub(super) operation: String,
     pub(super) request: String,
     pub(super) mission: String,
     pub(super) agent: String,
@@ -108,6 +110,8 @@ pub(in crate::station::server) struct ApprovalDecided {
 /// for never reach the charge.
 #[derive(Debug, Serialize)]
 pub(in crate::station::server) struct GreenInkAsked {
+    /// The Operation it is in: the charge's own, or one below it that it keeps.
+    pub(super) operation: String,
     pub(super) request: String,
     pub(super) mission: String,
     pub(super) agent: String,
@@ -127,6 +131,8 @@ pub(in crate::station::server) struct GreenInkAsked {
 /// its answer, given with `answer_question`, and is not settled by its expiry until then.
 #[derive(Debug, Serialize)]
 pub(in crate::station::server) struct QuestionWords {
+    /// The Operation it is in: the charge's own, or one below it that it keeps.
+    pub(super) operation: String,
     pub(super) request: String,
     pub(super) report: String,
     pub(super) question: String,
@@ -152,6 +158,8 @@ pub(super) struct PersonWords {
 #[cfg(feature = "cables-mcp")]
 #[derive(Debug, Serialize)]
 pub(in crate::station::server) struct HeldBriefAsked {
+    /// The Operation it is in: the charge's own, or one below it that it keeps.
+    pub(super) operation: String,
     pub(super) brief: String,
     pub(super) title: String,
     pub(super) held_at: f64,
@@ -170,6 +178,8 @@ pub(super) struct GreenInkOption {
 /// to deliver, what the probes found, and what has been decided or recommended.
 #[derive(Debug, Clone, Serialize)]
 pub(in crate::station::server) struct RunDetail {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) operation: Option<String>,
     pub(super) mission: String,
     pub(super) handle: Option<String>,
     pub(super) number: u32,

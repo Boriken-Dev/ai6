@@ -458,7 +458,7 @@ false`; nothing reaches upward. Union across compartments; first match inside on
 any holder of `mission.status` sees and nothing else, and `mission_product(.., limit) -> MissionProduct`, with the
 outcome's `state`, `reason`, `branch` and `summary` (`OutcomeProduct`), the CX report and the refs (`ProductRefs`),
 each text cut with `CUT_MARKER`. `MissionProduct.run` (`ProductRun { wait, final_report_untrusted }`, from
-`product_run(registry, mission, now)`) is filled only for a reader who may read the Mission; `blocked` is `held`,
+`product_run(registry, mission, now, roster)`) is filled only for a reader who may read the Mission; `blocked` is `held`,
 `parked`, `lost` or `verifying`. Both serialize to the JSON they always answered with, keys in order. An
 outcome's other keys (Run IDs, who recovered it) are not part of a product.
 
@@ -906,6 +906,9 @@ impl Roster {
     pub fn children(&self, key: &str) -> Vec<&str>;           // codename order
     pub fn lineage(&self, key: &str) -> Vec<&str>;            // ancestors, nearest first
     pub fn subtree(&self, key: &str) -> Vec<&str>;            // key first, then depth first
+    pub fn charge_keeper(&self, operation: &str) -> Option<&str>; // its own, else the nearest ancestor with a charge; None: M's
+    pub fn keeping_charge(&self, operation: &str) -> Option<&Charge>; // that Operation's record
+    pub fn charge_keeps(&self, operation: &str) -> Vec<&str>;  // own first, then those below down to one with a charge; empty without
     pub fn role(&self, key: &str) -> Result<&AgentRole, RosterError>;
     pub fn roles(&self) -> impl Iterator<Item = &AgentRole>;
     pub fn agent(&self, operation_key: Option<&str>, agent_key: &str)
@@ -3519,6 +3522,7 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
 #[non_exhaustive] pub struct RunWait { pub run_id: String, pub kind: RunWaitKind /* check | parked */, pub by: Option<RunChecker> /* charge | person */,
     pub since: Option<u64>, pub until: Option<f64>, pub words: String }
     // What a Mission's Run waits for once its harness stopped. RunWaits::new(&dyn RegistryBackend, now).of(&[RunRecord]) -> Option<RunWait>;
+    // `.roster(Option<&Roster>)` names the charge that keeps the Run's Operation, an ancestor's where it has none.
     // `words` is the whole of it in a sentence, which every view shows, a time in it as `N (Unix seconds)`. A person checks when no
     // charge can: none is run, it is out of quota, its turns fail, it advised only, or it sent the Mission up.
 #[non_exhaustive] pub struct WorkspaceRollover { pub cause: RolloverCause, pub reason: String /* the provider's words */,
@@ -6659,7 +6663,10 @@ when its addressee has no live Run: for an `agent` target none of whose endpoint
 `operation` target with no endpoint, the relay adds what it returns (endpoints with no Run; the
 daemon gives the Agent in each Operation it serves, or the Operation's 00 Agents), and the Cable is
 addressed to the Agent as a whole, queued; without it such a send is `Unavailable`. Grants and
-compartments are applied to those endpoints as to live ones. `deliver_new(principal, limit, permit)`
+compartments are applied to those endpoints as to live ones.
+`CableRelay::keeps(impl Fn(agent, own_operation, operation) -> bool)` says whose Cables of another
+Operation an endpoint reads and answers as its own (the daemon's: a charge, for the Operations it
+keeps below its own); without it no endpoint keeps another. `deliver_new(principal, limit, permit)`
 reads as `inbox` does for what is newly queued only (what was delivered is not returned again), asks
 `permit` once before the first delivery and delivers nothing when it says no: a brief reads the
 Cables that waited for its Agent's next Run with a principal that has no Run (a Cable with an

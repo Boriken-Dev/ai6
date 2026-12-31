@@ -816,6 +816,7 @@ pub(crate) async fn mission_products(
     let access = gateway.authorizer()?;
     let tree = operation_tree(&gateway).await?;
     let now = crate::unix_timestamp()?;
+    let roster = gateway.roster.clone();
     let product = tokio::task::spawn_blocking(move || {
         let filed = registry.filed_brief(&mission).unwrap_or(None)?;
         let operation = filed.brief.operation.clone()?;
@@ -851,6 +852,7 @@ pub(crate) async fn mission_products(
                 registry.as_ref(),
                 &mission,
                 now,
+                roster.as_deref().and_then(crate::roster::roster_of).as_ref(),
             )
             .unwrap_or_else(|error| {
                 tracing::warn!("the Run of Mission {mission:?} was not read: {error}");
