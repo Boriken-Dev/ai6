@@ -902,8 +902,9 @@ takes another account of the same route before it takes another route.
   login file is copied, on the Station's host and on a Theater alike. A `config-dir` account, or
   a harness with no account files of its own, receives the record in its own directory.
 - **When the record cannot be moved** (it is gone, the harness keeps none the Station can find,
-  or a Codex Run works in an environment the Station cannot write), a new run takes its place
-  with a short hand-off, and the timeline says why (`account` / `not_moved`).
+  the copy fails, or it is a Codex thread whose commands run in a Theater, which Codex does not
+  resume), a new run takes its place with a short hand-off, and the timeline says why
+  (`account` / `not_moved`).
 
 Each move is one line on the timeline (`account` / `moved`): from which account, to which and
 why. Claude Code and Codex are the harnesses with a record to move.
