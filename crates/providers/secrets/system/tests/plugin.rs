@@ -47,6 +47,19 @@ fn a_setting_it_does_not_have_is_refused_and_the_message_does_not_quote_it() {
     assert!(zero.is_err());
 }
 
+#[test]
+fn the_schema_refuses_a_setting_out_of_its_range_by_name() {
+    let plugins = plugins();
+    let schema = plugins.config_schema("system").unwrap();
+    let refused =
+        ai6::provider_settings::check_settings("system", schema, &config("timeout_secs = 0"))
+            .unwrap_err();
+    assert!(
+        refused.contains("setting \"timeout_secs\"") && refused.contains("between 1 and"),
+        "{refused}"
+    );
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::os::unix::fs::PermissionsExt;

@@ -44,7 +44,7 @@ marked sensitive in the schema, so a Station reads each from the secret referenc
 | `session` | none | An unlocked vault's key. Set this or `password` |
 | `password` | none | The master password, to `bw unlock` with. Set this or `session` |
 | `client_id`, `client_secret` | none | An API key, to `bw login --apikey` when the CLI is not logged in; both or neither, with `password` |
-| `timeout_secs` | 60 | Seconds a call to `bw` may take, then it is killed; 0 is refused |
+| `timeout_secs` | 60 | Seconds a call to `bw` may take, then it is killed (`NonZeroU64`); 0 is refused |
 
 A secret names `key` (the item's name or its ID) and `BitwardenFields`:
 

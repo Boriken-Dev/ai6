@@ -26,6 +26,7 @@ mod os;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{PipeReader, PipeWriter, Read, Write};
+use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -66,8 +67,8 @@ pub struct PipeConfig {
     #[map(default = StderrMode::Tail)]
     pub stderr: StderrMode,
     /// Bytes of one read of the program's output. At least 1. Default 65536.
-    #[map(default = 65536)]
-    pub read_chunk_bytes: u64,
+    #[map(default = NonZeroU64::new(65536).expect("not zero"))]
+    pub read_chunk_bytes: NonZeroU64,
     /// Milliseconds the output must stay quiet after the program has exited before `read`
     /// reports its end, while a process the program left behind holds the output pipe. Default
     /// 200.
@@ -103,7 +104,7 @@ impl Default for PipeConfig {
     fn default() -> Self {
         Self {
             stderr: StderrMode::Tail,
-            read_chunk_bytes: 65536,
+            read_chunk_bytes: NonZeroU64::new(65536).expect("not zero"),
             drain_quiet_ms: 200,
             kill_wait_ms: 2_000,
             stderr_tail_bytes: 8192,
@@ -145,12 +146,6 @@ impl TryFrom<PipeConfig> for Pipe {
     type Error = ProviderError;
 
     fn try_from(config: PipeConfig) -> Result<Self, Self::Error> {
-        if config.read_chunk_bytes == 0 {
-            return Err(refuse(
-                Status::GUATIAO_ERR_BAD_VALUE,
-                "read_chunk_bytes is 0: a read of no bytes never sees any output",
-            ));
-        }
         // A user that does not exist, or is uid 0, refuses the provider rather than a later start.
         os::run_as(config.run_as.as_deref(), true)
             .map_err(|reason| refuse(Status::GUATIAO_ERR_BAD_VALUE, reason))?;
@@ -297,7 +292,7 @@ impl PipeRun {
         config: &PipeConfig,
         run_as: Option<(u32, u32)>,
     ) -> Result<Self, ProviderError> {
-        let read_chunk = usize::try_from(config.read_chunk_bytes).unwrap_or(usize::MAX);
+        let read_chunk = usize::try_from(config.read_chunk_bytes.get()).unwrap_or(usize::MAX);
         let stderr = config.stderr;
         let (program, args) = spec
             .argv

@@ -32,6 +32,7 @@ mod os;
 mod os;
 
 use std::io::{Read, Write};
+use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
@@ -61,8 +62,8 @@ const CURSOR_REPORT: &[u8] = b"\x1b[1;1R";
 #[map(crate = ::ai6::guatiao)]
 pub struct PtyConfig {
     /// Bytes of one read of the program's output. At least 1. Default 65536.
-    #[map(default = 65536)]
-    pub read_chunk_bytes: u64,
+    #[map(default = NonZeroU64::new(65536).expect("not zero"))]
+    pub read_chunk_bytes: NonZeroU64,
     /// Milliseconds the output must stay quiet after the program has exited before `read`
     /// reports its end: ConPTY can deliver the last of a program's output after the program has
     /// exited, and keeps the output open until the pseudo-console is closed. Default 200.
@@ -90,7 +91,7 @@ const DEFAULT_TREE_SCANS: u64 = if cfg!(windows) { 8 } else { 32 };
 impl Default for PtyConfig {
     fn default() -> Self {
         Self {
-            read_chunk_bytes: 65536,
+            read_chunk_bytes: NonZeroU64::new(65536).expect("not zero"),
             drain_quiet_ms: 200,
             kill_wait_ms: 2_000,
             tree_scans: DEFAULT_TREE_SCANS,
@@ -129,12 +130,6 @@ impl TryFrom<PtyConfig> for Pty {
     type Error = ProviderError;
 
     fn try_from(config: PtyConfig) -> Result<Self, Self::Error> {
-        if config.read_chunk_bytes == 0 {
-            return Err(refuse(
-                Status::GUATIAO_ERR_BAD_VALUE,
-                "read_chunk_bytes is 0: a read of no bytes never sees any output",
-            ));
-        }
         Ok(Self::new(config))
     }
 }
@@ -174,7 +169,7 @@ struct PtyRun {
 
 impl PtyRun {
     fn start(spec: &Spec, config: &PtyConfig) -> Result<Self, ProviderError> {
-        let read_chunk = usize::try_from(config.read_chunk_bytes).unwrap_or(usize::MAX);
+        let read_chunk = usize::try_from(config.read_chunk_bytes.get()).unwrap_or(usize::MAX);
         let (program, args) = spec
             .argv
             .split_first()

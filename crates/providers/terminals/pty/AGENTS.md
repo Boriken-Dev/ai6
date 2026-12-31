@@ -18,7 +18,7 @@ it was a key. A Station sets them in `[providers.pty]`.
 
 | Key | Default | What |
 | --- | --- | --- |
-| `read_chunk_bytes` | 65536 | Bytes of one read of the output; 0 is refused |
+| `read_chunk_bytes` | 65536 | Bytes of one read of the output (`NonZeroU64`); 0 is refused |
 | `drain_quiet_ms` | 200 | How long the output stays quiet, once the program has exited, before it ends |
 | `kill_wait_ms` | 2000 | How long `kill` waits for the program and its tree to have exited |
 | `tree_scans` | 32 (8 on Windows) | Times the process table is read again when a tree is killed (Unix) or adopted (Windows) |
