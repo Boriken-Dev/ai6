@@ -827,8 +827,7 @@ impl StationHost {
     fn told(&self, error: ProviderError) -> ProviderError {
         match &self.whose {
             Whose::Sources { made, .. } => {
-                let gone = error.status == Status::GUATIAO_ERR_GONE;
-                ProviderError::new(error.status, &made.told(error.message(), gone))
+                ProviderError::new(error.status, &made.told(error.message()))
             }
             _ => error,
         }
@@ -870,7 +869,7 @@ impl Environment for StationHost {
                         ));
                     }
                     (State::Down, Whose::Sources { made, .. }) => {
-                        info.detail = info.detail.map(|detail| made.told(&detail, true));
+                        info.detail = info.detail.map(|detail| made.told(&detail));
                     }
                     _ => {}
                 }

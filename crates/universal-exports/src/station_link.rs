@@ -1091,6 +1091,9 @@ fn up<C: Channel>(mux: &Mux<'_, C>, place: &Place) -> bool {
 /// The family that says, for each Station, which gateway holds its link.
 pub(crate) const LINK_UP_FAMILY: &str = "station-link-up";
 
+/// The document of a Station whose link ended: no [`LinkUp`], so it is no entry of a gateway's copy.
+const NO_LINK: &str = "{}";
+
 /// Which gateway a Station's link is up at.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct LinkUp {
@@ -1195,8 +1198,9 @@ impl Gateway {
             let ours = held
                 .and_then(|text| serde_json::from_str::<LinkUp>(text).ok())
                 .is_some_and(|up| up.link == link);
+            // Another gateway sees a changed document at its next poll, and one that is gone only at its next full read.
             Ok(if ours {
-                ai6::directorates::registry::factors::FactorChange::Remove
+                ai6::directorates::registry::factors::FactorChange::Put(NO_LINK.to_owned())
             } else {
                 ai6::directorates::registry::factors::FactorChange::Keep
             })
