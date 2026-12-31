@@ -611,7 +611,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       ],
       hidden: widget.hidden,
       searchFocus: _searchFocus,
-      foldBelow: cards ? double.infinity : 600,
+      folded: cards ? true : null,
       selection: widget.bulkActions.isEmpty ? null : _selection(shown),
       columns: sorts
           ? [

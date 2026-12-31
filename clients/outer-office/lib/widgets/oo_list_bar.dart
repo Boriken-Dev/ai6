@@ -78,7 +78,7 @@ class OoListBar<T> extends StatefulWidget {
     this.onSort,
     this.tools = const [],
     this.searchFocus,
-    this.foldBelow = 600,
+    this.folded,
     super.key,
   });
 
@@ -101,7 +101,7 @@ class OoListBar<T> extends StatefulWidget {
   final ValueChanged<String>? onSort;
   final List<Widget> tools;
   final FocusNode? searchFocus;
-  final double foldBelow;
+  final bool? folded;
 
   @override
   State<OoListBar<T>> createState() => _OoListBarState<T>();
@@ -221,7 +221,7 @@ class _OoListBarState<T> extends State<OoListBar<T>> {
         facets: widget.facets,
         searchable: searchable,
         searchFocus: widget.searchFocus,
-        foldBelow: widget.foldBelow,
+        folded: widget.folded,
         selection: widget.selection,
         columns: widget.columns,
         sort: widget.sort,

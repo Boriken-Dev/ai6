@@ -393,7 +393,6 @@ class _MissionsPageState extends State<MissionsPage> {
               route: listRoute,
               onRoute: widget.onRoute,
               searchable: false,
-              foldBelow: 0,
             ),
           ),
           SliverToBoxAdapter(child: _throughChips(listRoute)),
