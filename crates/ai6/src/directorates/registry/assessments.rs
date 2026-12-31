@@ -1357,6 +1357,9 @@ pub struct QuestionAnswer<'a> {
     pub request: &'a str,
     /// The charge that referred it, such as `charge:operation:ID`.
     pub by: &'a str,
+    /// Whether that charge keeps the Operation now: the questions another Operation's charge
+    /// referred while it kept it are then its own.
+    pub keeps: bool,
     /// Its words to the person.
     pub text: Option<&'a str>,
     /// The question as it asks it now.
@@ -1392,12 +1395,11 @@ pub fn answer_question(
     else {
         return Err(missing());
     };
-    // An Operation's question passes with the Operation to whichever charge keeps it now.
-    let of_an_operation = |name: &str| name.starts_with("charge:operation:");
     let kept = store
         .referral(operation, answer.request)?
         .filter(|referral| {
-            referral.by == answer.by || (of_an_operation(&referral.by) && of_an_operation(answer.by))
+            referral.by == answer.by
+                || (answer.keeps && referral.by.starts_with("charge:operation:"))
         })
         .ok_or_else(missing)?;
     let report = store.report(&kept.report)?.ok_or_else(missing)?;

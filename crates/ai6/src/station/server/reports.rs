@@ -1294,9 +1294,12 @@ impl ReportDesk {
             } else {
                 None
             };
+            let keeper = state.roster.charge_keeper(operation);
             let answer = QuestionAnswer {
                 request: &call.request,
                 by,
+                keeps: keeper
+                    .is_some_and(|keeper| by.strip_prefix("charge:operation:") == Some(keeper)),
                 text: call.text.as_deref(),
                 again,
                 at: now,

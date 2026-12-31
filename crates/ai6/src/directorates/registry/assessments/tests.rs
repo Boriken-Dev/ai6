@@ -999,6 +999,7 @@ fn says(store: &dyn RegistryBackend, request: &str, at: f64) {
 /// The charge's answer to `request` at 1010, with nothing in it yet.
 fn answering(request: &str) -> QuestionAnswer<'_> {
     QuestionAnswer {
+        keeps: false,
         request,
         by: CHARGE,
         text: None,
@@ -1254,6 +1255,11 @@ fn a_charge_answers_what_a_person_wrote_on_its_question(store: &dyn Store) {
     let mut answer = answering(&request);
     answer.text = Some("nobody");
     let error = refused(&answer);
+    assert!(error.to_string().contains("nobody wrote on"), "{error}");
+    // The question of a charge that kept the Operation before is the one's that keeps it now.
+    let mut keeper = answer.clone();
+    (keeper.by, keeper.keeps) = ("charge:operation:H", true);
+    let error = refused(&keeper);
     assert!(error.to_string().contains("nobody wrote on"), "{error}");
     says(store, &request, 1_005.0);
     assert!(
