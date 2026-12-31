@@ -1,0 +1,40 @@
+name: caney_forms
+description: "guatiao forms in a caney app."
+version: 0.0.0-alpha.0
+repository: https://github.com/Boriken-Dev/caney
+publish_to: none
+
+environment:
+  sdk: ">=3.15.0-173.0.dev <4.0.0"
+  flutter: ">=3.52.0-1.0.pre-438"
+
+dependencies:
+  caney:
+    path: ../..
+  flutter:
+    sdk: flutter
+  guatiao_flutter:
+    git:
+      url: https://github.com/Boriken-Dev/guatiao.git
+      path: bindings/dart/guatiao_flutter
+      ref: 7dd8d3e27bce2e3e8520d7276b2af8d7e6e95552
+  material_ui: ^1.11.1
+
+# guatiao_flutter names the released bindings. Use one revision for all three.
+dependency_overrides:
+  guatiao:
+    git:
+      url: https://github.com/Boriken-Dev/guatiao.git
+      path: bindings/dart/guatiao
+      ref: 7dd8d3e27bce2e3e8520d7276b2af8d7e6e95552
+  guatiao_intake:
+    git:
+      url: https://github.com/Boriken-Dev/guatiao.git
+      path: bindings/dart/guatiao_intake
+      ref: 7dd8d3e27bce2e3e8520d7276b2af8d7e6e95552
+
+dev_dependencies:
+  file_selector_platform_interface: ^2.7.0
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
