@@ -818,7 +818,11 @@ fn translate(event: &AgentEvent) -> Option<AssistantEvent> {
         LIMIT_EVENT => AssistantEventKind::Limit,
         _ => return None,
     };
-    let text = event.text.clone().filter(|text| !text.trim().is_empty());
+    // A piece of an answer that is only white space may be the break between two paragraphs.
+    let text = event.text.clone().filter(|text| match kind {
+        AssistantEventKind::Text => !text.is_empty(),
+        _ => !text.trim().is_empty(),
+    });
     if kind == AssistantEventKind::Text && text.is_none() {
         return None;
     }
@@ -859,4 +863,16 @@ pub(super) fn job_groups<'a>(
 /// A file-safe name for a conversation, the same on every Station.
 pub(super) fn conversation_digest(conversation: &str) -> String {
     sha256_hex(conversation.as_bytes())[..32].to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_piece_that_is_only_white_space_is_passed_on_and_an_empty_one_is_not() {
+        let piece = |text: &str| translate(&AgentEvent::new("text", Some(text.to_owned())));
+        assert_eq!(piece("\n\n").unwrap().text.as_deref(), Some("\n\n"));
+        assert!(piece("").is_none());
+    }
 }
