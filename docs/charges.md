@@ -831,7 +831,7 @@ does not forget it, and the gateway's charge view lists the approvals nobody has
 (`unconsumed_approvals`: request, Mission, turns, deadline).
 
 A request an Agent files with `request_approval` may carry a recommended option and an `on_expiry` mode
-(`park`, `re_ask` or `enact_recommendation`); with none, the charge's `default_on_expiry` applies, `park` by
+(`park`, `re_ask` or `enact_recommendation`); with none, the charge's `default_on_expiry` applies, `re_ask` by
 default. [When a request expires](missions.md#when-a-request-expires) describes what each does and when a
 step that needs green ink may be enacted. A question the charge itself refers to a person, with an
 `assess_report` of `decision`, carries both too

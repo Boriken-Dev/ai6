@@ -41,7 +41,7 @@ answer as unknown, and nothing is audited or run.
 repair key it uses for a Station's host; it does not ask the managing Station to act. There is no
 Station-to-Station request channel to ask over, one would be a second protocol beside the node, and
 the node route already carries per-act grants (Headquarters's grant on each node, `info`, `fs.read`,
-`fs.write`, `exec` and `shell` by default) and audits every act at Headquarters, where M runs. So a
+`fs.write`, `exec`, `shell` and `session` by default) and audits every act at Headquarters, where M runs. So a
 Theater whose access is `station = "<host>"` is reached through that host's node, a Theater whose
 access is `local` is the managing Station's own machine and so goes through that Station's node, and
 any other access (ssh, a container, a guest, a [node of its own](theaters.md#a-machine-with-a-bohio-node-of-its-own),

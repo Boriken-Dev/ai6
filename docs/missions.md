@@ -787,7 +787,7 @@ the `kind` of step, its `target` (for a push, `REMOTE:REF` such as
 | `not_required` | The Operation's [green ink policy](operations.md#green-ink) lets this Agent's clearance take the step. |
 | `approved` | A live class authorisation covers it, or a person already signed it; `expires_at` says until when. |
 | `pending` | A person decides. The Mission is `blocked` with reason `green-ink` until then. |
-| `rejected`, `expired` | Do not take the step. A request nobody decides within 24 hours (`request_ttl_secs`) expires undecided, and what then becomes of it is its [`on_expiry`](#when-a-request-expires): by default it is parked, kept where a person can [re-arm it](#expired-requests). |
+| `rejected`, `expired` | Do not take the step. A request nobody decides within 24 hours (`request_ttl_secs`) expires undecided, and what then becomes of it is its [`on_expiry`](#when-a-request-expires): by default it is asked again (up to `[approvals] re_asks` times) and then parked, kept where a person can [re-arm it](#expired-requests). |
 
 An incident is one Mission's failure chain. While a green ink request is open, later asks on that
 Mission return `pending` with the first request's ID, including asks from later Runs. The ruling
@@ -967,7 +967,7 @@ shown beside the deadline in Outer Office and in `ai6ctl green-ink list`.
 | `re_ask` | The Station opens the same request again with a new deadline, as a person's re-arm would (`rearmed.by` is `expiry`), and tells the Agent it waits again. It does so at most `[approvals] re_asks` times (3); after that the request parks as `park` does. The shipped `default` profile accepts up to 3, `open` any number. |
 | `enact_recommendation` | The recommended option is approved: the approval is signed `expiry`, never by a person, covers only that option's step, and the Agent is told its recommendation was enacted. |
 
-A request that names no mode takes its Operation's charge's `default_on_expiry` (`park`; see
+A request that names no mode takes its Operation's charge's `default_on_expiry` (`re_ask`; see
 [charges](charges.md#configuration)); a default of `enact_recommendation` falls back to `park` for a request
 with no recommendation or one the policy does not let be enacted. A step that needs green ink is enacted on
 expiry only when the Station's `[approvals] enact_on_expiry_for_green_ink` is on and the effective policy accepts

@@ -412,7 +412,8 @@ quiet_on = ["blown", "stalled", "quarantined", "budget_stop", "green_ink_rejecte
 ```
 
 `[operation.<id>.promotion.field]` (from `desk` to `field`) and `.promotion."00"` (from
-`field` to `00`) take the same keys, and a step with no `missions` is off.
+`field` to `00`) take the same keys. A key left out keeps the default shown above, and
+`missions = 0` turns the step off.
 
 <!-- schema:record.operation.promotion.field:begin -->
 | Key | Default | Meaning |
