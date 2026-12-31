@@ -1,4 +1,5 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:outer_office/pools/add_account.dart';
 
@@ -7,6 +8,11 @@ import 'pools_test.dart' show account;
 import 'work_views_test.dart' show openAt;
 
 Finder _key(String key) => find.byKey(Key(key));
+
+/// The page's button: its words, or its name alone where the bar above the list is folded.
+Finder _add() => find.text('Add account').evaluate().isEmpty
+    ? find.byTooltip('Add account')
+    : find.text('Add account');
 
 void main() {
   Future<FakeAccounts> open(
@@ -40,7 +46,7 @@ void main() {
     ) async {
       final gateway = await open(tester, size: size);
       expect(find.text('claude/claude'), findsNothing);
-      await press(tester, find.text('Add account'));
+      await press(tester, _add());
       await tester.pumpAndSettle();
       await press(tester, _key('login-method subscription'));
       await press(tester, _key('account-start'));
@@ -91,7 +97,7 @@ void main() {
     tester,
   ) async {
     final gateway = await open(tester, at: '/pools?operation_id=G');
-    await press(tester, find.text('Add account'));
+    await press(tester, _add());
     await tester.pumpAndSettle();
     await press(tester, _key('login-method subscription'));
     await press(tester, find.text('More'));
@@ -176,7 +182,7 @@ void main() {
     await open(tester, gateway: FakeAccounts(offers: offered(mayAdd: false)));
     expect(find.text('Sign in again'), findsNothing);
     expect(find.textContaining('Run this on a host'), findsOneWidget);
-    expect(find.text('Add account'), findsOneWidget);
+    expect(_add(), findsOneWidget);
   });
 
   testWidgets('there is no button without pool.manage', (tester) async {
@@ -190,7 +196,7 @@ void main() {
 
   testWidgets('one left for later is found again under way', (tester) async {
     final gateway = await open(tester);
-    await press(tester, find.text('Add account'));
+    await press(tester, _add());
     await tester.pump(const Duration(milliseconds: 400));
     await press(tester, _key('login-method subscription'));
     await press(tester, _key('account-start'));
@@ -199,9 +205,137 @@ void main() {
     await press(tester, _key('account-later'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(gateway.streams.single.closed, isFalse);
-    await press(tester, find.text('Add account'));
+    await press(tester, _add());
     await tester.pump(const Duration(milliseconds: 400));
     expect(_key('under-way claude'), findsOneWidget);
     expect(gateway.streams, hasLength(1));
+  });
+
+  testWidgets('the services stand in the gateway\'s order, one no Station '
+      'can offer greyed with why', (tester) async {
+    final offers = offered();
+    final claude = (offers['services']! as List).first as Map<String, Object?>;
+    ((claude['methods']! as List).single as Map)['stations'] = <String>[];
+    claude['unavailable'] = [
+      for (final station in ['station-a', 'station-b'])
+        {
+          'station': station,
+          'method': 'subscription',
+          'why': 'Claude is not installed on any Station',
+        },
+    ];
+    await open(
+      tester,
+      gateway: FakeAccounts(offers: offers),
+      size: const Size(390, 800),
+    );
+    await press(tester, _add());
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<DropdownButtonFormField<String>>(_key('account-provider'))
+          .initialValue,
+      'codex',
+      reason: 'the first that can be chosen',
+    );
+    await press(tester, _key('account-provider'));
+    await tester.pumpAndSettle();
+    expect(find.text('Claude is not installed on any Station'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Claude').last).dy,
+      lessThan(tester.getTopLeft(find.text('Codex').last).dy),
+    );
+  });
+
+  testWidgets('a single way to sign in is chosen, has no button and waits to '
+      'be pressed', (tester) async {
+    final gateway = await open(tester);
+    await press(tester, _add());
+    await tester.pumpAndSettle();
+    expect(find.byType(RadioListTile<String>), findsNothing);
+    expect(find.text('Claude subscription'), findsOneWidget);
+    expect(gateway.streams, isEmpty);
+    await press(tester, _key('account-start'));
+    expect(gateway.streams.single.ask['method'], 'subscription');
+  });
+
+  testWidgets('a question that may be left out stands under More, with no step '
+      'of its own', (tester) async {
+    final offers = offered();
+    final claude = (offers['services']! as List).first as Map<String, Object?>;
+    ((claude['methods']! as List).single as Map)['inputs'] = {
+      'type': 'object',
+      'properties': {
+        'email': {
+          'type': ['string', 'null'],
+          'format': 'email',
+          'title': 'Email',
+          'description': 'Filled in for you on the sign-in page.',
+        },
+      },
+    };
+    final gateway = await open(tester, gateway: FakeAccounts(offers: offers));
+    await press(tester, _add());
+    await tester.pumpAndSettle();
+    expect(_key('question-email').hitTestable(), findsNothing);
+    await press(tester, find.text('More'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('cannot show'), findsNothing);
+    await tester.ensureVisible(find.byKey(const ValueKey('question-email')));
+    await tester.enterText(
+      find.byKey(const ValueKey('question-email')),
+      'a@b.example',
+    );
+    await tester.pump();
+    await press(tester, _key('account-start'));
+    expect(gateway.streams.single.ask['inputs'], {'email': 'a@b.example'});
+  });
+
+  testWidgets('the code form says nothing is missing before it is asked, and '
+      'shows its help whole', (tester) async {
+    const help =
+        'The code is long and has a # in the middle. A short number that '
+        'Claude emails you is entered on the claude.ai page, not here.';
+    final gateway = await open(tester, size: const Size(390, 800));
+    await press(tester, _add());
+    await tester.pumpAndSettle();
+    await press(tester, _key('account-start'));
+    gateway.streams.single.stands(
+      1,
+      page: true,
+      form: (
+        number: 1,
+        title: 'Paste the code',
+        schema: {
+          'type': 'object',
+          'properties': {
+            'code': {
+              'type': 'string',
+              'title': 'Code',
+              'description': help,
+              'writeOnly': true,
+            },
+          },
+          'required': ['code'],
+        },
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Code is required.'), findsNothing);
+    // A phone pastes by a button: its long press offers no sure way.
+    for (final key in ['paste-code', 'reveal-code']) {
+      expect(_key(key).hitTestable(), findsOneWidget);
+    }
+    final shown = tester.renderObject<RenderParagraph>(
+      find.byWidgetPredicate(
+        (w) => w is RichText && w.text.toPlainText() == help,
+      ),
+    );
+    expect(shown.didExceedMaxLines, isFalse);
+    expect(shown.size.height, greaterThan(30));
+    await press(tester, _key('sign-in-form-send'));
+    expect(find.text('Code is required.'), findsOneWidget);
+    expect(gateway.streams.single.heard, hasLength(1));
   });
 }

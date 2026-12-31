@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Add account is shorter and reads for people, on a phone too.** A single way to sign in needs no choosing, what may be left out stands under **More**, nothing is said to be missing before you typed, help texts are shown whole, a code or key field has **Paste** and show buttons, and in a browser it brings up no saved passwords.
+
 - **A member of the wrong type between AI6's own programs is refused and named,** where it used to read as if it were not there: in a Station's check-in (the Station is left out of the Board until it checks in again), in a queued issue write (the write is refused, or held, with the reason) and in a Report document's `truncated`. A harness's events and a library's `package.json` are read as before.
 - **Waiting resource requests are not carried over.** A charge's resource request or answer that is still waiting when the Station is updated reaches the charge as plain text; ask again. In Rust, `ChargeControl.note` is a `ControlNote`, `PairingAnswer.payload` is a `PairingReply`, and `ai6_diptel::station::CheckIn::KEYS` is removed.
 - **A provider's setting that is out of its range is refused when it is saved,** by the provider's own schema, which names the setting and the range: a `0` for a Source's `page_size`, `max_pages`, `request_timeout_secs`, `rate_limit_wait_secs` or `landed_reads`, a secret provider's `timeout_secs`, or a terminal's `read_chunk_bytes`. The refusal used to come only when the provider was built. In Rust, `BitwardenConfig`, `SystemConfig`, `PipeConfig` and `PtyConfig` hold them as `NonZeroU64`.
