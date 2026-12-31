@@ -1,3 +1,6 @@
+import 'dart:async' show scheduleMicrotask;
+
+import 'package:flutter/rendering.dart' show Selectable, SelectionRegistrar;
 import 'package:caney/appearance.dart'
     show Appearance, AppearanceBuilder, MaterialAppearance;
 import 'package:caney/shell.dart' show ShellWordsScope;
@@ -93,10 +96,21 @@ class OoMaterialApp extends StatelessWidget {
     final app = around?.call(inner) ?? inner;
     final theme = Theme.of(context);
     // The same tree either way, so that nothing loses its State as the system's setting changes.
+    final transitions = MediaQuery.disableAnimationsOf(context)
+        ? _instant
+        : theme.pageTransitionsTheme;
     return Theme(
-      data: MediaQuery.disableAnimationsOf(context)
-          ? theme.copyWith(pageTransitionsTheme: _instant)
-          : theme,
+      data: theme.copyWith(
+        pageTransitionsTheme: PageTransitionsTheme(
+          builders: {
+            for (final platform in TargetPlatform.values)
+              platform: _PageSelection(
+                transitions.builders[platform] ??
+                    const ZoomPageTransitionsBuilder(),
+              ),
+          },
+        ),
+      ),
       child: app,
     );
   }
@@ -137,12 +151,116 @@ class OoMaterialApp extends StatelessWidget {
   }
 
   /// One selection area per window, around every page and dialog, so any text can be copied
-  /// and a drag can cross widgets. Text fields and the terminal keep their own selection. It
+  /// and a drag can cross widgets. A page takes part in it only while nothing is open over it. Text fields and the terminal keep their own selection. It
   /// sits above the Navigator, so it brings its own overlay for its handles and menu.
   static Widget _selectable(BuildContext context, Widget? child) =>
       Overlay.wrap(
         child: _OoSelectionArea(child: child ?? const SizedBox.shrink()),
       );
+}
+
+/// A page's own transitions, around a page that leaves the window's selection while a dialog,
+/// a sheet or a menu is open over it: the area finds text by where it is, whatever covers it.
+class _PageSelection extends PageTransitionsBuilder {
+  const _PageSelection(this.inner);
+
+  final PageTransitionsBuilder inner;
+
+  @override
+  DelegatedTransitionBuilder? get delegatedTransition =>
+      inner.delegatedTransition;
+
+  @override
+  Duration get transitionDuration => inner.transitionDuration;
+
+  @override
+  Duration get reverseTransitionDuration => inner.reverseTransitionDuration;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => inner.buildTransitions(
+    route,
+    context,
+    animation,
+    secondaryAnimation,
+    _SelectableOnTop(child: child),
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is _PageSelection && other.inner == inner;
+
+  @override
+  int get hashCode => inner.hashCode;
+}
+
+/// How many menus are open that are no route of their own, such as a [MenuAnchor]'s.
+final _menus = ValueNotifier<int>(0);
+
+/// Stands among the children of a [MenuAnchor]'s menu, which is no route: while it is there,
+/// the page under the menu takes no part in the window's selection.
+class OoOverPage extends StatefulWidget {
+  const OoOverPage({super.key});
+
+  @override
+  State<OoOverPage> createState() => _OoOverPageState();
+}
+
+class _OoOverPageState extends State<OoOverPage> {
+  @override
+  void initState() {
+    super.initState();
+    // Not while the tree is being built: those who listen rebuild.
+    scheduleMicrotask(() => _menus.value++);
+  }
+
+  @override
+  void dispose() {
+    scheduleMicrotask(() => _menus.value--);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+class _SelectableOnTop extends StatelessWidget {
+  const _SelectableOnTop({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final area = SelectionContainer.maybeOf(context);
+    // The same tree either way, so that the page keeps its State.
+    final onTop = ModalRoute.isCurrentOf(context) ?? true;
+    return ValueListenableBuilder(
+      valueListenable: _menus,
+      child: child,
+      builder: (context, menus, child) => SelectionRegistrarScope(
+        registrar: onTop && menus == 0 && area != null
+            ? area
+            : const _Unselected(),
+        child: child!,
+      ),
+    );
+  }
+}
+
+/// Takes what would register with a selection area, and selects none of it.
+class _Unselected implements SelectionRegistrar {
+  const _Unselected();
+
+  @override
+  void add(Selectable selectable) {}
+
+  @override
+  void remove(Selectable selectable) {}
 }
 
 /// A [SelectionArea] whose focus node is skipped by focus traversal. The browser reports the

@@ -10,6 +10,7 @@ import '../routes/oo_filters.dart' show OoFilterChoice;
 import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoBreakpoints;
 import '../theme/oo_tokens.dart';
+import '../theme/oo_theme.dart' show OoOverPage;
 import 'in_one_piece.dart';
 import 'in_terminal.dart';
 import 'oo_list_bar.dart';
@@ -719,6 +720,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
           controller.isOpen ? controller.close() : controller.open(),
     ),
     menuChildren: [
+      const OoOverPage(),
       for (final column in widget.columns)
         CheckboxMenuButton(
           closeOnActivate: false,

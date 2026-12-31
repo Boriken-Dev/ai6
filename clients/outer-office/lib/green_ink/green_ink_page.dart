@@ -31,6 +31,7 @@ import '../widgets/oo_fact.dart';
 import '../widgets/oo_inline.dart';
 import '../widgets/oo_one_row.dart';
 import '../widgets/oo_list_bar.dart';
+import '../theme/oo_theme.dart' show OoOverPage;
 
 export 'green_ink_reason.dart' show GreenInkLink, SourcePageSummary;
 
@@ -1462,6 +1463,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
             const SizedBox(width: 4),
             MenuAnchor(
               menuChildren: [
+                const OoOverPage(),
                 MenuItemButton(onPressed: rework, child: const Text('Rework…')),
                 MenuItemButton(
                   onPressed: say,

@@ -302,7 +302,8 @@ class AccountSignInHost implements SignInHost {
   @override
   Future<List<AccountProviderInfo>> providers() async {
     _choices.offers = await _signIns.read();
-    final all = [
+    // In the gateway's order, one that cannot be used greyed where it stands.
+    return [
       for (final service in _choices.offers.services)
         AccountProviderInfo(
           id: service.id,
@@ -310,12 +311,6 @@ class AccountSignInHost implements SignInHost {
           description: service.description,
           unavailable: _whyNone(service),
         ),
-    ];
-    return [
-      for (final each in all)
-        if (each.unavailable == null) each,
-      for (final each in all)
-        if (each.unavailable != null) each,
     ];
   }
 
@@ -535,6 +530,7 @@ class _AccountMoreState extends State<AccountMore> {
               decoration: InputDecoration(
                 labelText: words.runs,
                 helperText: words.runsHelp,
+                helperMaxLines: 3,
                 border: const OutlineInputBorder(),
                 isDense: true,
               ),

@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **The services of Add account have the names people know**: Claude Code, Codex, Anthropic API key, OpenAI API key, LiteLLM, Open WebUI, Another gateway, each with one plain sentence.
 - **Claude's sign-in takes a code copied without its last part,** from the `#` on, as a phone copies it, and the address the browser ended on.
 - **Logins are looked at for renewal every four minutes** (`[accounts] renew_every`, 600 before). Claude Code renews a login only in its last five minutes, which a round every ten could miss.
+- **Add account is shorter and reads for people, on a phone too.** A single way to sign in needs no choosing, what may be left out stands under **More**, nothing is said to be missing before you typed, help texts are shown whole, a code or key field has **Paste** and show buttons, and in a browser it brings up no saved passwords.
+
 - **A member of the wrong type between AI6's own programs is refused and named,** where it used to read as if it were not there: in a Station's check-in (the Station is left out of the Board until it checks in again), in a queued issue write (the write is refused, or held, with the reason) and in a Report document's `truncated`. A harness's events and a library's `package.json` are read as before.
 - **Waiting resource requests are not carried over.** A charge's resource request or answer that is still waiting when the Station is updated reaches the charge as plain text; ask again. In Rust, `ChargeControl.note` is a `ControlNote`, `PairingAnswer.payload` is a `PairingReply`, and `ai6_diptel::station::CheckIn::KEYS` is removed.
 - **Add account lists services for people.** Those a person signs in to come before those that take a key, each by name, and a service no Station has installed says so in words.
@@ -218,6 +220,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **A harness on a Theater with no runner starts.** The detached wrapper's marker is no longer part of the harness's first line, so an `acp` Agent's first answer is read there.
 - **A first-start sign-in that the gateway refuses names the way in.** Where the shared Station token is not accepted, `ai6ctl login --first-start` says to sign in with `ai6ctl login --name NAME` and the host password of the account that runs the gateway.
+- **A long press in a dialog selects nothing of the page behind it.** While a dialog, a sheet or a menu is open over a page of Outer Office, the page's text is not selected, by a press, a drag or Select all.
+
 - **M acts on its own Station's host and Theaters, and on a node behind another node.** The first asked its own node, which a Station without one does not have; the second was refused where the Station that manages it reaches it.
 - **A Run's chat draws each answer once.** An answer that the harness repeats when its turn ends was shown a second time, without its formatting.
 - **A gateway's first start reads a pages key kept as 32 raw bytes.** On loopback with no `[unex] station_token`, a `.key` that an earlier release left stopped the start with `stream did not contain valid UTF-8`; it is used as it is, as at every other start.
