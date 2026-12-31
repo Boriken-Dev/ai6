@@ -5,56 +5,173 @@
 //! it sends; each refusal names its setting.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::pin::Pin;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::task::{Context, Poll, ready};
+use std::time::Duration;
 
-use coqui_acp_api::jsonrpc::{Message, Request, Response, RpcId};
-use serde::Serialize;
+use rmcp::model::{
+    ClientCapabilities, ClientConfig, ClientRequest, Implementation, InitializeResult,
+    ListToolsRequest, ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerPeerInfo,
+    ServerResult,
+};
+use rmcp::service::{ClientInitializeError, RunningService, ServiceError};
+use rmcp::transport::async_rw::AsyncRwTransport;
+use rmcp::{RoleClient, ServiceExt};
 use serde::de::DeserializeOwned;
+use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
+use tokio::process::{Child, ChildStdout, Command};
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use super::{DaemonState, credentials, loadout_run};
 use crate::AgentEvent;
 use crate::bounds::{Limit, TimeLimit};
 use crate::directorates::section_00::loadout::{RunLoadout, SERVER_OPTIONAL_MISSING};
 use crate::directorates::section_00::programs;
-use crate::mcp_client::{InitializeParams, InitializeResult, Pong};
 
-/// The protocol version this Station asks for; a server answers with the one it speaks.
-const PROTOCOL_VERSION: &str = "2025-06-18";
+/// The most of a server's error output kept for a failure's reason.
+const STDERR_TAIL: usize = 4096;
+/// How long to wait for a server that has stopped to have said all it will, though not on a
+/// process it left behind that holds a pipe.
+const LAST_WORDS: Duration = Duration::from_secs(1);
 
-/// A started server, stopped when this is dropped.
-pub(super) struct Server {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    lines: Receiver<Result<String, String>>,
-    stderr: Arc<Mutex<Vec<u8>>>,
-    stderr_reader: Option<std::thread::JoinHandle<()>>,
-    deadline: Option<Instant>,
-    timeout: TimeLimit,
-    next_id: i64,
+/// A server's output, ended once a line of it passes `most` bytes: rmcp would drop such a line
+/// and wait on.
+struct Lines {
+    output: ChildStdout,
+    most: u64,
+    line: u64,
+    too_long: Arc<AtomicBool>,
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.stdin = None;
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+impl AsyncRead for Lines {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buffer.filled().len();
+        ready!(Pin::new(&mut self.output).poll_read(context, buffer))?;
+        for byte in &buffer.filled()[before..] {
+            self.line += 1;
+            if self.line > self.most {
+                self.too_long.store(true, Ordering::Release);
+                return Poll::Ready(Err(std::io::Error::other("a line is too long")));
+            }
+            if *byte == b'\n' {
+                self.line = 0;
+            }
+        }
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// Why a server did not give an answer.
+enum Failure {
+    Late,
+    Refused(String),
+    Invalid(String),
+    Stopped,
+}
+
+/// A server's process, which its failures are told from.
+struct Process {
+    child: Child,
+    too_long: Arc<AtomicBool>,
+    stderr: Arc<Mutex<Vec<u8>>>,
+    stderr_reader: Option<JoinHandle<()>>,
+    timeout: TimeLimit,
+    bytes: Limit,
+}
+
+/// A started server that has made MCP's handshake. Dropping it ends it.
+// Only the tool listing, a `publisher` part, asks a server anything after the handshake.
+#[cfg_attr(not(feature = "publisher"), allow(dead_code))]
+pub(super) struct Server {
+    process: Process,
+    client: RunningService<RoleClient, ClientConfig>,
+    deadline: Option<Instant>,
+}
+
+/// `work`'s answer, or `None` when `deadline` passed first.
+async fn within<F: Future>(deadline: Option<Instant>, work: F) -> Option<F::Output> {
+    match deadline {
+        Some(deadline) => timeout_at(deadline, work).await.ok(),
+        None => Some(work.await),
+    }
+}
+
+/// The member a `result` that is not the method's lacks or has wrong.
+fn invalid<R: DeserializeOwned>(result: ServerResult) -> Result<R, Failure> {
+    match result {
+        ServerResult::CustomResult(result) => result
+            .result_as()
+            .map_err(|error| Failure::Invalid(format!(": {error}"))),
+        _ => Err(Failure::Invalid(String::new())),
+    }
+}
+
+impl Process {
+    /// Ends the server and says why `method` got no answer, with the tail of what it wrote to
+    /// its error output, which is often the reason itself.
+    async fn failed(&mut self, method: &str, failure: Failure) -> String {
+        // A server that has stopped is waited for, so its status is told.
+        let status = match failure {
+            Failure::Stopped => timeout(LAST_WORDS, self.child.wait()).await.ok(),
+            _ => None,
+        };
+        let _ = self.child.kill().await;
+        if let Some(reader) = self.stderr_reader.take() {
+            let _ = timeout(LAST_WORDS, reader).await;
+        }
+        let reason = match failure {
+            _ if self.too_long.load(Ordering::Acquire) => format!(
+                "the server sent a line longer than {} bytes ([harness] mcp_tools_bytes)",
+                self.bytes.get().unwrap_or(u64::MAX)
+            ),
+            Failure::Late => format!(
+                "the server did not answer {method} within {} s ([harness] mcp_tools_timeout)",
+                self.timeout.as_secs_f64()
+            ),
+            Failure::Refused(message) => format!("the server refused {method}: {message}"),
+            Failure::Invalid(why) => {
+                format!("the answer to {method} is not what MCP defines{why}")
+            }
+            Failure::Stopped => {
+                let status = status
+                    .and_then(Result::ok)
+                    .map_or(String::new(), |status| format!(" ({status})"));
+                format!("the server stopped before it answered {method}{status}")
+            }
+        };
+        let said = self
+            .stderr
+            .lock()
+            .map(|kept| String::from_utf8_lossy(&kept).trim().to_owned())
+            .unwrap_or_default();
+        if said.is_empty() {
+            reason
+        } else {
+            format!("{reason}; its error output ended: {said}")
+        }
     }
 }
 
 impl Server {
-    /// Starts `command` with `environment` and nothing else, in `directory` when one is given.
-    pub(super) fn start(
+    /// Starts `command` with `environment` and nothing else, in `directory` when one is given,
+    /// and makes MCP's handshake with it: the server, and what it says it is. Called on a
+    /// runtime, which carries the talk with it.
+    pub(super) async fn start(
         command: &[String],
         environment: &BTreeMap<String, String>,
         directory: Option<&Path>,
         timeout: TimeLimit,
         bytes: Limit,
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, Arc<ServerPeerInfo>), String> {
         let (program, arguments) = command
             .split_first()
             .ok_or("the server has no command to start")?;
@@ -67,193 +184,110 @@ impl Server {
             .envs(environment)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
         if let Some(directory) = directory {
             spawned.current_dir(directory);
         }
         let mut child = spawned
             .spawn()
             .map_err(|error| format!("{program} could not be started: {error}"))?;
-        let stdin = child.stdin.take();
-        let (lines, received) = mpsc::channel();
-        if let Some(stdout) = child.stdout.take() {
-            std::thread::Builder::new()
-                .name("ai6-mcp-server".to_owned())
-                .spawn(move || read_lines(stdout, bytes, &lines))
-                .map_err(|error| error.to_string())?;
-        }
+        let (Some(output), Some(input)) = (child.stdout.take(), child.stdin.take()) else {
+            return Err("the server has no input and output to speak over".to_owned());
+        };
+        let too_long = Arc::new(AtomicBool::new(false));
+        let lines = Lines {
+            output,
+            most: bytes.get().unwrap_or(u64::MAX),
+            line: 0,
+            too_long: too_long.clone(),
+        };
         let stderr = Arc::new(Mutex::new(Vec::new()));
-        let mut stderr_reader = None;
-        if let Some(mut output) = child.stderr.take() {
+        let stderr_reader = child.stderr.take().map(|mut output| {
             let kept = stderr.clone();
-            stderr_reader = std::thread::Builder::new()
-                .name("ai6-mcp-server-err".to_owned())
-                .spawn(move || {
-                    let mut chunk = [0_u8; 1024];
-                    while let Ok(read) = output.read(&mut chunk) {
-                        if read == 0 {
-                            return;
-                        }
-                        if let Ok(mut kept) = kept.lock() {
-                            kept.extend_from_slice(&chunk[..read]);
-                            let over = kept.len().saturating_sub(4096);
-                            kept.drain(..over);
-                        }
+            tokio::spawn(async move {
+                let mut chunk = [0_u8; 1024];
+                while let Ok(read @ 1..) = output.read(&mut chunk).await {
+                    if let Ok(mut kept) = kept.lock() {
+                        kept.extend_from_slice(&chunk[..read]);
+                        let over = kept.len().saturating_sub(STDERR_TAIL);
+                        kept.drain(..over);
                     }
-                })
-                .map(Some)
-                .map_err(|error| error.to_string())?;
-        }
-        Ok(Self {
+                }
+            })
+        });
+        let mut process = Process {
             child,
-            stdin,
-            lines: received,
+            too_long,
             stderr,
             stderr_reader,
-            deadline: timeout.get().map(|limit| Instant::now() + limit),
             timeout,
-            next_id: 0,
-        })
-    }
-
-    /// `reason`, with the tail of what the server wrote to its error output, which is often the
-    /// reason itself.
-    fn because(&mut self, reason: String) -> String {
-        // A server that has stopped has said all it will; wait for the reader to have it, but not
-        // on a process it left behind that holds the pipe.
-        if self.child.try_wait().ok().flatten().is_some()
-            && let Some(reader) = self.stderr_reader.take()
-        {
-            let until = Instant::now() + Duration::from_secs(1);
-            while !reader.is_finished() && Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            if reader.is_finished() {
-                let _ = reader.join();
-            }
-        }
-        let said = self
-            .stderr
-            .lock()
-            .map(|kept| String::from_utf8_lossy(&kept).trim().to_owned())
-            .unwrap_or_default();
-        if said.is_empty() {
-            reason
-        } else {
-            format!("{reason}; its error output ended: {said}")
-        }
-    }
-
-    pub(super) fn send<M: Serialize>(&mut self, message: &M) -> Result<(), String> {
-        let mut line = serde_json::to_string(message).map_err(|error| error.to_string())?;
-        line.push('\n');
-        let stdin = self.stdin.as_mut().ok_or("the server's input is closed")?;
-        let written = stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| stdin.flush());
-        written.map_err(|error| {
-            // Let a server that just exited be seen as stopped.
-            std::thread::sleep(Duration::from_millis(50));
-            self.because(format!("the server stopped reading: {error}"))
-        })
-    }
-
-    /// Sends a request and waits for its answer's `result`, read as `R`; an error answer is its
-    /// message, and a result that is not what MCP defines for the method says which member.
-    pub(super) fn call<P: Serialize, R: DeserializeOwned>(
-        &mut self,
-        method: &str,
-        params: &P,
-    ) -> Result<R, String> {
-        self.next_id += 1;
-        let id = self.next_id;
-        self.send(&Request::new(id, method, params))?;
-        loop {
-            let line = match self.deadline {
-                Some(deadline) => self
-                    .lines
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now())),
-                None => self
-                    .lines
-                    .recv()
-                    .map_err(|_| RecvTimeoutError::Disconnected),
-            };
-            let line = match line {
-                Ok(Ok(line)) => line,
-                Ok(Err(why)) => return Err(self.because(why)),
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(self.because(format!(
-                        "the server did not answer {method} within {} s \
-                         ([harness] mcp_tools_timeout)",
-                        self.timeout.as_secs_f64()
-                    )));
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    let status = self
-                        .child
-                        .try_wait()
-                        .ok()
-                        .flatten()
-                        .map_or(String::new(), |status| format!(" ({status})"));
-                    return Err(self.because(format!(
-                        "the server stopped before it answered {method}{status}"
-                    )));
-                }
-            };
-            let Ok(message) = serde_json::from_str::<Message>(&line) else {
-                continue;
-            };
-            match message {
-                Message::Response(answer) if answer.id == Some(RpcId::Number(id)) => {
-                    return serde_json::from_str::<Response<R>>(&line)
-                        .map_err(|error| {
-                            format!("the answer to {method} is not what MCP defines: {error}")
-                        })?
-                        .into_result()
-                        .map_err(|error| {
-                            format!("the server refused {method}: {}", error.message)
-                        });
-                }
-                // A server's own request is answered when it is a ping and passed over otherwise.
-                Message::Request(asked) if asked.method == "ping" => {
-                    self.send(&Response::<Pong>::ok(asked.id, Pong {}))?;
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// MCP's first request.
-    pub(super) fn initialize(&mut self) -> Result<InitializeResult, String> {
-        self.call(
-            "initialize",
-            &InitializeParams::new(PROTOCOL_VERSION, "ai6", env!("CARGO_PKG_VERSION")),
+            bytes,
+        };
+        let deadline = timeout.get().map(|limit| Instant::now() + limit);
+        let transport = AsyncRwTransport::new(lines, input).with_max_line_length(usize::MAX);
+        let hello = ClientConfig::new(
+            ClientCapabilities::default(),
+            Implementation::new("ai6", env!("CARGO_PKG_VERSION")),
         )
-    }
-}
-
-/// Reads `stdout` a line at a time; a line past `bytes` ends the reading with the setting named.
-fn read_lines(stdout: impl Read, bytes: Limit, lines: &mpsc::Sender<Result<String, String>>) {
-    let mut reader = BufReader::new(stdout);
-    loop {
-        let mut line = Vec::new();
-        let most = bytes.get().unwrap_or(u64::MAX);
-        let read = (&mut reader).take(most).read_until(b'\n', &mut line);
-        match read {
-            Ok(0) | Err(_) => return,
-            Ok(_) if line.last() != Some(&b'\n') && line.len() as u64 >= most => {
-                let _ = lines.send(Err(format!(
-                    "the server sent a line longer than {most} bytes ([harness] mcp_tools_bytes)"
-                )));
-                return;
-            }
-            Ok(_) => {
-                let text = String::from_utf8_lossy(&line).trim_end().to_owned();
-                if lines.send(Ok(text)).is_err() {
-                    return;
+        .with_protocol_version(ProtocolVersion::V_2025_06_18);
+        let failure = match within(deadline, hello.serve(transport)).await {
+            None => Failure::Late,
+            Some(Ok(client)) => match client.peer_info() {
+                Some(info) => {
+                    let server = Self {
+                        process,
+                        client,
+                        deadline,
+                    };
+                    return Ok((server, info));
                 }
+                None => Failure::Stopped,
+            },
+            Some(Err(ClientInitializeError::JsonRpcError(error))) => {
+                Failure::Refused(error.message.into_owned())
             }
-        }
+            Some(Err(ClientInitializeError::ExpectedInitResult(Some(result)))) => {
+                invalid::<InitializeResult>(result)
+                    .err()
+                    .unwrap_or_else(|| Failure::Invalid(String::new()))
+            }
+            // Its end, seen reading or writing.
+            Some(Err(
+                ClientInitializeError::ConnectionClosed(_)
+                | ClientInitializeError::TransportError { .. },
+            )) => Failure::Stopped,
+            Some(Err(other)) => Failure::Invalid(format!(": {other}")),
+        };
+        Err(process.failed("initialize", failure).await)
+    }
+
+    /// One page of `tools/list`, from `cursor`.
+    #[cfg_attr(not(feature = "publisher"), allow(dead_code))]
+    pub(super) async fn tools(
+        &mut self,
+        cursor: Option<String>,
+    ) -> Result<ListToolsResult, String> {
+        let page = PaginatedRequestParams::default().with_cursor(cursor);
+        let request = ClientRequest::ListToolsRequest(ListToolsRequest::with_param(page));
+        let failure = match within(self.deadline, self.client.send_request(request)).await {
+            None => Failure::Late,
+            Some(Ok(ServerResult::ListToolsResult(page))) => return Ok(page),
+            Some(Ok(other)) => match invalid(other) {
+                Ok(page) => return Ok(page),
+                Err(failure) => failure,
+            },
+            Some(Err(ServiceError::McpError(error))) => {
+                Failure::Refused(error.message.into_owned())
+            }
+            Some(Err(_)) => Failure::Stopped,
+        };
+        Err(self.process.failed("tools/list", failure).await)
+    }
+
+    /// Ends the server and waits for it.
+    pub(super) async fn stop(mut self) {
+        let _ = self.process.child.kill().await;
     }
 }
 
@@ -276,9 +310,12 @@ pub(super) async fn check_run(
         let there = Some(Path::new(&directory)).filter(|path| path.is_dir());
         asked.verify_answered(|server| {
             let command = server.command_in(&directory);
-            Server::start(&command, &environment, there, timeout, bytes)?
-                .initialize()
-                .map(drop)
+            crate::http::block_on(async {
+                let (server, _) =
+                    Server::start(&command, &environment, there, timeout, bytes).await?;
+                server.stop().await;
+                Ok(())
+            })?
         })
     })
     .await
@@ -448,7 +485,7 @@ mod tests {
             r#"{ pwd -P; printf '%s\n' "$TOKEN"; } > seen
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
-  printf '{"jsonrpc":"2.0","id":%s,"result":{"serverInfo":{"name":"s"}}}\n' "$id"
+  printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"s","version":"1"}}}\n' "$id"
 done
 "#,
         )

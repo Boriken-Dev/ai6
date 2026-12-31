@@ -13,7 +13,7 @@ exclude = [".*", "*.local.*"]
 [features]
 default = []
 # The Station and the field runner (`ai6::station::runner`), which a Station reaches over HTTP.
-daemon = ["dep:guacara", "gate", "acp", "host-providers", "host-node", "dep:coqui-acp-anthropic", "dep:coqui-acp-openai", "dep:coqui-acp-gateway", "dep:coqui-acp-litellm", "dep:coqui-acp-openwebui", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:base64", "dep:crypto_box", "guatiao/load"]
+daemon = ["dep:guacara", "gate", "acp", "rmcp/transport-async-rw", "tokio/process", "tokio/io-util", "host-providers", "host-node", "dep:coqui-acp-anthropic", "dep:coqui-acp-openai", "dep:coqui-acp-gateway", "dep:coqui-acp-litellm", "dep:coqui-acp-openwebui", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:base64", "dep:crypto_box", "guatiao/load"]
 # The providers a Theater's way in is made from: this machine, ssh, adb, a container, a QEMU guest and WSL (Windows).
 host-providers = ["dep:agentic-host-bohio", "dep:bohio-ssh", "dep:agentic-host-adb", "dep:agentic-host-container", "dep:agentic-host-qemu", "dep:agentic-host-wsl"]
 # The Bohío node a Station serves with its own key and grants (`ai6 theater serve`).
@@ -22,7 +22,7 @@ host-node = ["daemon", "host-providers", "link-key", "station-tls", "dep:bohio",
 # and the `acp` handler drive agents with, and the agent side serving any AgentHandler.
 acp = ["dep:agent-client-protocol", "dep:coqui-acp", "dep:futures"]
 # The harness gate's client of a Station's Cable endpoint (`ai6::directorates::section_00::gate`).
-gate = ["http", "dep:url"]
+gate = ["http", "dep:url", "dep:rmcp", "rmcp/client", "rmcp/transport-streamable-http-client-reqwest", "dep:reqwest", "coqui-syshttp/reqwest", "dep:tokio", "tokio/time"]
 # Adds bounded background event publication to the Universal Exports gateway, over HTTP and over the
 # link a Station holds to it (`ai6::station::gateway_link`).
 publisher = ["daemon", "link-key", "http", "station-tls", "dep:base64", "dep:url", "dep:cabuya", "dep:coqui-transport-web"]
@@ -32,7 +32,7 @@ link-key = ["dep:cabuya"]
 # `ai6::http`: the ureq agents every AI6 component makes its outbound calls with (the system proxy and trust).
 tls-roots = ["dep:coqui-syshttp", "dep:rustls-native-certs"]
 http = ["tls-roots", "dep:ureq", "dep:rustls", "ai6-api/source-http"]
-cables-mcp = ["daemon", "dep:rmcp", "dep:schemars", "dep:coqui-acp-secrets", "coqui-acp/secret"]
+cables-mcp = ["daemon", "rmcp/macros", "rmcp/server", "rmcp/transport-streamable-http-server", "dep:schemars", "dep:coqui-acp-secrets", "coqui-acp/secret"]
 station-tls = ["dep:coqui-peer-tls", "dep:rustls", "dep:base64"]
 # A Registry and roster kept in a SQLite database file.
 sqlite = ["coqui-db/sqlite", "dep:coqui-acp-seats", "coqui-acp-seats/sqlite"]
@@ -173,6 +173,9 @@ futures-util = { workspace = true, optional = true }
 serde = { workspace = true, features = ["alloc"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 rmcp = { workspace = true, optional = true }
+# rmcp's client transport is given a reqwest 0.13 client built through coqui-syshttp
+# (`ai6::http`), never reqwest's default, whose TLS depends on the rest of the build.
+reqwest = { version = "0.13", default-features = false, optional = true }
 schemars = { workspace = true, optional = true }
 sha2.workspace = true
 data-encoding = { workspace = true, features = ["std"] }
@@ -248,10 +251,6 @@ coqui-aos = { workspace = true, features = ["test-support"] }
 ai6-api = { path = "../ai6-api", features = ["test-support"] }
 bohio-client.workspace = true
 bohio-proto.workspace = true
-rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
-# rmcp's client transport is given a reqwest 0.13 client built through coqui-syshttp
-# (`ai6::http`), never reqwest's default, whose TLS depends on the rest of the build.
-reqwest = { version = "0.13", default-features = false }
 coqui-syshttp = { workspace = true, features = ["ureq", "reqwest"] }
 tokio.workspace = true
 rcgen.workspace = true

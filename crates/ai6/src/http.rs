@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use coqui_syshttp::Resolver;
 use coqui_syshttp::tls::Tls;
 use coqui_syshttp::ureq::AgentBuilder;
+#[cfg(feature = "gate")]
+use rmcp::transport::{DynamicTransportError, streamable_http_client::StreamableHttpError};
 use ureq::config::Config;
 
 /// How a component reaches the network: which authorities it trusts besides the system's, and
@@ -114,20 +116,22 @@ impl Network {
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "gate")]
 impl Network {
     /// A `reqwest` client over this network, for an MCP client: rmcp's transport takes one, and
-    /// its own default would trust whatever TLS features other packages of the build leave
-    /// `reqwest` with (with none, it cannot be built at all).
+    /// its own default would follow redirects and trust whatever TLS features other packages of
+    /// the build leave `reqwest` with (with none, it cannot be built at all).
     pub(crate) fn mcp_client(&self) -> Result<reqwest::Client, String> {
         let config = self
             .tls()?
             .client_config("")
             .map_err(|error| format!("the TLS configuration could not be made: {error}"))?;
-        // No relay: an MCP connection is one route, tried once.
+        // No relay: an MCP connection is one route, tried once. No redirect: the bearer token is
+        // for the address asked.
         let mut builder = coqui_syshttp::reqwest::builder()
             .tls_config(config)
-            .failover(false);
+            .failover(false)
+            .configure(|client| client.redirect(reqwest::redirect::Policy::none()));
         if let Some(resolver) = &self.resolver {
             builder = builder.resolver(resolver.clone());
         }
@@ -137,12 +141,69 @@ impl Network {
     }
 }
 
+/// Why a request of an MCP client got no answer to read, without the body the endpoint sent.
+#[cfg(feature = "gate")]
+pub(crate) enum Undelivered {
+    /// The endpoint answered this HTTP status, in place of MCP.
+    Status(String),
+    /// What it answered is not what MCP defines.
+    Malformed,
+    /// It was not reached; why.
+    Unreached(String),
+}
+
+#[cfg(feature = "gate")]
+impl Undelivered {
+    pub(crate) fn of(error: &DynamicTransportError) -> Self {
+        use StreamableHttpError as Failure;
+        match error.error.downcast_ref::<Failure<reqwest::Error>>() {
+            Some(Failure::AuthRequired(_)) => Self::Status("401 Unauthorized".to_owned()),
+            Some(Failure::InsufficientScope(_)) => Self::Status("403 Forbidden".to_owned()),
+            // rmcp puts the status before the body: "HTTP <status>: <body>".
+            Some(Failure::UnexpectedServerResponse(said)) => said
+                .strip_prefix("HTTP ")
+                .and_then(|said| said.split_once(": "))
+                .map_or(Self::Malformed, |(status, _)| {
+                    Self::Status(status.to_owned())
+                }),
+            // The root cause ("connection refused") says more than reqwest's own words.
+            Some(Failure::Client(error)) => {
+                let first = error as &dyn std::error::Error;
+                let causes = std::iter::successors(Some(first), |error| error.source());
+                let cause = causes.last().map(ToString::to_string).unwrap_or_default();
+                Self::Unreached(cause)
+            }
+            _ => Self::Unreached(error.error.to_string()),
+        }
+    }
+}
+
 /// A `reqwest` client over the system's trust and proxy, for an MCP client's transport.
 #[cfg(test)]
 pub(crate) fn mcp_client() -> reqwest::Client {
     Network::system()
         .mcp_client()
         .expect("an HTTP client over the system's trust")
+}
+
+/// Runs `work` to its end on a thread and a runtime of its own, so the caller may be on a
+/// runtime or on none.
+#[cfg(feature = "gate")]
+pub(crate) fn block_on<T: Send>(work: impl Future<Output = T> + Send) -> Result<T, String> {
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| format!("no runtime could be started: {error}"))?;
+            let answer = runtime.block_on(work);
+            // A name lookup still running must not hold the caller.
+            runtime.shutdown_background();
+            Ok(answer)
+        });
+        run.join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
 }
 
 /// An agent over the system's trust and proxy, with `config`'s timeouts, redirects and status

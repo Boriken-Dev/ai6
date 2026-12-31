@@ -80,7 +80,7 @@ toml = "0.9"
 # YAML configuration documents.
 serde-saphyr = { version = "2", default-features = false, features = ["deserialize", "serialize"] }
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread"] }
-rmcp = { version = "3.7", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
+rmcp = { version = "3.7", default-features = false }
 # Keyed rate limits on the Universal Exports login route.
 governor = { version = "0.10", default-features = false, features = ["std", "dashmap"] }
 uuid = { version = "1", default-features = false, features = ["std", "v4", "v7"] }

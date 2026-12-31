@@ -146,8 +146,10 @@ network = []                                 # the hosts it may reach; none is n
   before the harness starts, and again before it is started to resume. It starts the server's
   command in the Run's working directory with the environment and secrets the harness gets, sends
   MCP's `initialize`, and stops it. A server that does not answer within `[harness]
-  mcp_tools_timeout` fails the Mission with `loadout-server-missing`, naming the server and why;
-  an `optional` one is written on the timeline and the Run goes on. An answer here does not show
+  mcp_tools_timeout`, or whose answer lacks a member MCP requires (`protocolVersion`,
+  `capabilities`, or `serverInfo` with its `name` and `version`), fails the Mission with
+  `loadout-server-missing`, naming the server and why; an `optional` one is written on the
+  timeline and the Run goes on. An answer here does not show
   that the harness then attached the server. A harness on another host (a runner, or a remote
   Theater's wrapper) is not asked for: its timeline carries `loadout-server-unverified` for each
   server that is not `optional`.

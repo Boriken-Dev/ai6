@@ -9,18 +9,19 @@
 //! this is the only way it runs anything.
 
 use crate::station::limits::TheaterToolLimits;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::middleware;
 use coqui_acp_api::jsonrpc::Carried;
-use coqui_acp_api::mcp::ToolCall;
+use coqui_acp_api::mcp::{ToolCall, ToolContent, ToolInfo, ToolResult};
 use coqui_acp_env::mcp::Access;
 use coqui_acp_env::policy::{Action, Call, CallPolicy};
 use coqui_acp_env::{Env, Limits};
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ListToolsResult,
-    PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
+    PaginatedRequestParams, Resource, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::{
@@ -64,6 +65,8 @@ pub(super) struct Endpoint {
     url: String,
     timeout_ms: u64,
     server: JoinHandle<()>,
+    #[cfg(test)]
+    offered: Arc<Offered>,
 }
 
 impl Endpoint {
@@ -102,12 +105,16 @@ impl Endpoint {
         let timeout_ms = client_timeout_ms(&theater.limits);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
+        let offered = Arc::new(Offered::default());
+        #[cfg(test)]
+        let registered = offered.clone();
         let service = StreamableHttpService::<TheaterTools, LocalSessionManager>::new(
             move || {
                 Ok(TheaterTools {
                     access: Arc::new(Access::with_policy(env.clone(), policy.clone())),
                     capabilities: capabilities.clone(),
                     root: root.clone(),
+                    offered: offered.clone(),
                 })
             },
             Arc::new(LocalSessionManager::default()),
@@ -124,6 +131,8 @@ impl Endpoint {
             url: format!("http://{address}/mcp"),
             timeout_ms,
             server,
+            #[cfg(test)]
+            offered: registered,
         })
     }
 
@@ -584,6 +593,67 @@ struct TheaterTools {
     access: Arc<Access>,
     capabilities: Capabilities,
     root: Option<String>,
+    offered: Arc<Offered>,
+}
+
+/// The tools an endpoint has offered, each made `rmcp`'s when it is first listed, for every
+/// session of the endpoint.
+#[derive(Default)]
+struct Offered {
+    tools: Mutex<HashMap<String, (ToolInfo, Tool)>>,
+    #[cfg(test)]
+    registered: std::sync::atomic::AtomicUsize,
+}
+
+impl Offered {
+    /// `listed` as `rmcp`'s tools. A tool not offered before, or described anew, is registered.
+    fn list(&self, listed: Vec<ToolInfo>) -> Result<Vec<Tool>, McpError> {
+        let mut known = self.tools.lock().unwrap_or_else(PoisonError::into_inner);
+        listed
+            .into_iter()
+            .map(|info| {
+                if let Some((seen, tool)) = known.get(&info.name)
+                    && *seen == info
+                {
+                    return Ok(tool.clone());
+                }
+                let tool = self.register(&info)?;
+                known.insert(info.name.clone(), (info, tool.clone()));
+                Ok(tool)
+            })
+            .collect()
+    }
+
+    /// `coqui-acp-api`'s tool as the `rmcp` struct of the same wire shape, which the transport
+    /// serves. What a schema holds has no shorter way between the two than its JSON.
+    fn register(&self, info: &ToolInfo) -> Result<Tool, McpError> {
+        #[cfg(test)]
+        self.registered
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        serde_json::to_value(info)
+            .and_then(serde_json::from_value)
+            .map_err(|error| McpError::internal_error(error.to_string(), None))
+    }
+}
+
+/// The environment's answer to a call as `rmcp`'s.
+fn answered(result: ToolResult) -> CallToolResult {
+    let content = result
+        .content
+        .into_iter()
+        .map(|block| match block {
+            ToolContent::Text { text } => ContentBlock::text(text),
+            ToolContent::Image { data, mime_type } => ContentBlock::image(data, mime_type),
+            ToolContent::ResourceLink { uri, name } => {
+                ContentBlock::resource_link(Resource::new(uri, name))
+            }
+        })
+        .collect();
+    if result.is_error {
+        CallToolResult::error(content)
+    } else {
+        CallToolResult::success(content)
+    }
 }
 
 impl ServerHandler for TheaterTools {
@@ -599,10 +669,12 @@ impl ServerHandler for TheaterTools {
     ) -> Result<ListToolsResult, McpError> {
         // Listing describes the environment, which may block on a connection of its own.
         let access = self.access.clone();
-        let tools = tokio::task::spawn_blocking(move || access.list())
+        let listed = tokio::task::spawn_blocking(move || access.list())
             .await
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        carry(&tools)
+        let mut page = ListToolsResult::with_all_items(self.offered.list(listed.tools)?);
+        page.next_cursor = listed.next_cursor;
+        Ok(page)
     }
 
     async fn call_tool(
@@ -622,16 +694,8 @@ impl ServerHandler for TheaterTools {
         let answer = tokio::task::spawn_blocking(move || access.answer(&call))
             .await
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        carry::<_, CallToolResult>(&answer).map(Into::into)
+        Ok(answered(answer).into())
     }
-}
-
-/// One of `coqui-acp-api`'s MCP structs as the `rmcp` struct of the same wire shape, which the transport
-/// serves.
-fn carry<F: serde::Serialize, T: serde::de::DeserializeOwned>(from: &F) -> Result<T, McpError> {
-    serde_json::to_value(from)
-        .and_then(serde_json::from_value)
-        .map_err(|error| McpError::internal_error(error.to_string(), None))
 }
 
 #[cfg(test)]
@@ -889,6 +953,73 @@ mod tests {
         )
         .await;
         assert!(refused.is_err());
+    }
+
+    /// The one way from the environment's structs to `rmcp`'s through a JSON value is a tool's
+    /// registration: listing again, from another session too, and calling make none.
+    #[tokio::test]
+    async fn a_tool_is_converted_when_it_is_first_listed_and_no_call_converts() {
+        let theater = tempfile::tempdir().unwrap();
+        let memory = Arc::new(MemoryEnvironment::new());
+        let (client, capabilities) = client_over(&memory, theater.path());
+        let endpoint = Endpoint::start(
+            client,
+            capabilities,
+            Some("/work".to_owned()),
+            unchecked(),
+            (TheaterToolLimits::default(), 4),
+        )
+        .await
+        .unwrap();
+        let registered = || {
+            endpoint
+                .offered
+                .registered
+                .load(std::sync::atomic::Ordering::Relaxed)
+        };
+        let first = connect(&endpoint).await;
+        let listed = first.list_tools(None).await.unwrap().tools;
+        assert!(!listed.is_empty());
+        assert_eq!(registered(), listed.len());
+        let second = connect(&endpoint).await;
+        assert_eq!(second.list_tools(None).await.unwrap().tools, listed);
+        for client in [&first, &second] {
+            let tool = listed[0].name.clone();
+            let _ = client.call_tool(CallToolRequestParams::new(tool)).await;
+        }
+        assert_eq!(registered(), listed.len());
+    }
+
+    #[test]
+    fn a_tools_answer_keeps_its_blocks_and_whether_it_failed() {
+        let answer = answered(ToolResult {
+            content: vec![
+                ToolContent::Text {
+                    text: "no".to_owned(),
+                },
+                ToolContent::Image {
+                    data: "AAAA".to_owned(),
+                    mime_type: "image/png".to_owned(),
+                },
+                ToolContent::ResourceLink {
+                    uri: "file:///a".to_owned(),
+                    name: "a".to_owned(),
+                },
+            ],
+            is_error: true,
+        });
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            serde_json::json!({
+                "resultType": "complete",
+                "content": [
+                    {"type": "text", "text": "no"},
+                    {"type": "image", "data": "AAAA", "mimeType": "image/png"},
+                    {"type": "resource_link", "uri": "file:///a", "name": "a"},
+                ],
+                "isError": true,
+            })
+        );
     }
 
     #[tokio::test]
