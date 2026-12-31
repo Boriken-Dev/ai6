@@ -15,9 +15,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 mod envelope;
+mod items;
 mod marks;
 mod ownership;
 pub mod prompts;
+mod registry_vault;
 mod renewal;
 mod requests;
 mod signing;
@@ -33,6 +35,7 @@ pub use envelope::{
 };
 pub(crate) use marks::Mark;
 pub use marks::{MARKS_FILE, Marks};
+pub use registry_vault::RegistryVault;
 pub use renewal::{CertificateStanding, Renewed, ask_station_renewal};
 pub use requests::{
     RequestStatus, SecretHome, SecretMover, SecretOutcome, SecretRequest, ask, status, withdraw,
@@ -59,7 +62,7 @@ pub use stations::{
 use base64::Engine as _;
 use crypto_box::aead::OsRng;
 use guatiao::library::ProviderError;
-use guatiao::{Alloc, FromValue, Schema, Secret, Status, ToValue, Value};
+use guatiao::{Alloc, FromValue, Schema, Status, ToValue, Value};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -866,6 +869,9 @@ pub(crate) fn check_published(
 #[derive(ToValue, FromValue, Schema, Default)]
 #[map(crate = ::guatiao, deny_unknown_fields)]
 pub struct RegistrySecretFields {
+    /// The field of the item. Default: its main one, such as a login's password.
+    #[schema(title = "Field")]
+    pub field: Option<String>,
     /// The Stations a new value is sealed to. A value that exists keeps the Stations it names;
     /// another Station is added by one that holds it.
     #[schema(title = "Stations a new value is sealed to")]
@@ -882,6 +888,70 @@ pub struct RegistrySecretFields {
     /// scope key made now. It is kept in the key record and checked at every rotation.
     #[schema(title = "Fingerprints Stations' sealing keys must be signed by")]
     pub pins: Option<std::collections::BTreeMap<String, String>>,
+}
+
+impl RegistrySecretFields {
+    fn new_value(&self) -> NewValue {
+        NewValue {
+            scope: self.scope.clone(),
+            operation: self.operation.clone(),
+            stations: self.stations.clone(),
+            pins: self.pins.clone(),
+        }
+    }
+}
+
+/// Where a new item of the vault goes: the options of its first write.
+#[derive(ToValue, FromValue, Schema, Default)]
+#[map(crate = ::guatiao, deny_unknown_fields)]
+pub struct NewValue {
+    /// `global`, `operation:<id>` or `compartment:<id>`: whose key encrypts it.
+    #[schema(title = "Scope")]
+    pub scope: Option<String>,
+    /// The Operation it belongs to, whose scope it goes in when none is named.
+    #[schema(title = "Operation")]
+    pub operation: Option<String>,
+    /// The Stations a scope with no key yet is opened to.
+    #[schema(title = "Stations of a new scope", advanced)]
+    pub stations: Option<Vec<String>>,
+    /// The certificate fingerprint each of those Stations' keys must be signed by.
+    #[schema(title = "Fingerprints of those Stations", advanced)]
+    pub pins: Option<BTreeMap<String, String>>,
+}
+
+impl NewValue {
+    /// The scope it goes in: the one named, else its Operation's, else `global`.
+    fn of(&self) -> Result<Scope, VaultError> {
+        match (&self.scope, &self.operation) {
+            (Some(text), _) => Scope::parse(text),
+            (None, Some(operation)) => Scope::operation(operation),
+            (None, None) => Ok(Scope::global()),
+        }
+    }
+}
+
+impl Vault {
+    /// The scope a new value goes in, whose key is made for the Stations `new` names (this one when it names none) where the
+    /// scope has none yet.
+    fn scope_of_new(&self, new: &NewValue, now: f64) -> Result<Scope, VaultError> {
+        let scope = new.of()?;
+        if self.scope_key_info(&scope)?.is_none() {
+            let stations: Vec<Recipient> = new
+                .stations
+                .clone()
+                .unwrap_or_else(|| vec![self.station.clone()])
+                .into_iter()
+                .map(
+                    |station| match new.pins.as_ref().and_then(|pins| pins.get(&station)) {
+                        Some(pin) => Recipient::named(station).pinned(pin.clone()),
+                        None => Recipient::named(station),
+                    },
+                )
+                .collect();
+            self.put_scope_key(&scope, &stations, now)?;
+        }
+        Ok(scope)
+    }
 }
 
 /// Decides whether the reader a provider was built for may read a value in a scope; the words
@@ -917,9 +987,8 @@ impl RegistrySecrets {
         self
     }
 
-    /// Writes `value` as `key`. A value under a scope key stays there; one an earlier build
-    /// sealed to each Station is replaced as it was; a new one goes under `fields.scope`
-    /// (`global` when none), making that scope's key for `fields.stations` when it has none.
+    /// Writes `value` as `key`. One that exists stays in its scope, and where it is an item of several fields, only the field
+    /// named (its main one when none is) changes. A new one goes where `fields` says.
     fn store_value(
         &self,
         key: &str,
@@ -934,32 +1003,24 @@ impl RegistrySecrets {
                 SealedExpect::Revision(held.revision),
                 SealedExpect::Revision,
             );
-            return vault.write_value(key, &held.scope, value, expect, now);
+            let mut item = match vault.read_value(key) {
+                Ok(opened) => items::decode(&opened.value, opened.revision),
+                // What cannot be read is replaced whole.
+                Err(VaultError::Unreadable) => items::decode("", 0),
+                Err(error) => Err(error),
+            }?;
+            items::set(&mut item, fields.field.as_deref(), value);
+            let text = items::encode(&item)?;
+            return vault.write_value(key, &held.scope, &text, expect, now);
         }
         if expect.is_some() {
             return Err(VaultError::Conflict { held: None });
         }
-        let scope = match (&fields.scope, &fields.operation) {
-            (Some(text), _) => Scope::parse(text)?,
-            (None, Some(operation)) => Scope::operation(operation)?,
-            (None, None) => Scope::global(),
-        };
-        if vault.scope_key_info(&scope)?.is_none() {
-            let stations: Vec<Recipient> = fields
-                .stations
-                .clone()
-                .unwrap_or_else(|| vec![vault.station.clone()])
-                .into_iter()
-                .map(
-                    |station| match fields.pins.as_ref().and_then(|pins| pins.get(&station)) {
-                        Some(pin) => Recipient::named(station).pinned(pin.clone()),
-                        None => Recipient::named(station),
-                    },
-                )
-                .collect();
-            vault.put_scope_key(&scope, &stations, now)?;
-        }
-        vault.write_value(key, &scope, value, SealedExpect::Absent, now)
+        let scope = vault.scope_of_new(&fields.new_value(), now)?;
+        let mut item = items::decode("", 0)?;
+        items::set(&mut item, fields.field.as_deref(), value);
+        let text = items::encode(&item)?;
+        vault.write_value(key, &scope, &text, SealedExpect::Absent, now)
     }
 
     fn now() -> f64 {
@@ -1009,10 +1070,13 @@ impl SecretProvider for RegistrySecrets {
             .vault
             .read_value_guarded(&ask.key, expected.as_ref(), &guard)
             .map_err(|error| provider_error(&error))?;
-        let (value, revision) = (
-            Secret::new(opened.value.as_str().to_owned()),
-            opened.revision,
-        );
+        let item = items::decode(&opened.value, opened.revision)
+            .map_err(|error| provider_error(&error))?;
+        let value = items::field(&item, fields.field.as_deref())
+            .ok_or_else(|| bad_value("the secret has no such field"))?
+            .value
+            .clone();
+        let revision = opened.revision;
         SecretRead {
             value,
             revision: Some(revision.to_string()),
@@ -1210,7 +1274,10 @@ mod tests {
         let a = Arc::new(station(&registry, "a"));
         let b = station(&registry, "b");
         let keeper = SecretKeeper::new(Box::new(RegistrySecrets::new(a))).unwrap();
-        assert_eq!(keeper.fields(), ["stations", "scope", "operation", "pins"]);
+        assert_eq!(
+            keeper.fields(),
+            ["field", "stations", "scope", "operation", "pins"]
+        );
         let fields =
             SecretFields::from_serde(&serde_json::json!({"stations": ["a", "b"]})).unwrap();
         keeper.check_fields(&fields).unwrap();

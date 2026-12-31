@@ -240,6 +240,7 @@ rustix = { version = "1.1.5", features = ["process", "termios"] }
 # What the older side of a link proves with in `tests/older_links`.
 coqui-peer-noise.workspace = true
 coqui-peer-webcrypto.workspace = true
+guacara-api = { workspace = true, features = ["testing"] }
 guacara-secrets-memory.workspace = true
 agentic-host = { workspace = true, features = ["contract", "testing"] }
 coqui-acp-env = { workspace = true, features = ["testing"] }

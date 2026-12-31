@@ -6106,6 +6106,11 @@ impl Vault { pub fn station(&self) -> &str; pub fn registry(&self) -> &dyn Regis
     pub fn add_station(&self, name, station: &Recipient, now) -> Result<u64, VaultError>;  // holder only
     pub fn remove_station(&self, name, station: &str, now) -> Result<u64, VaultError>; }   // holder only; what it opened stays with it
 pub struct RegistrySecrets;   // ::new(Arc<Vault>): SecretProvider `registry`, read answers a revision, store refuses another with GUATIAO_ERR_BUSY
+//   RegistrySecretFields { field, stations, scope, operation, pins } (all Option): `field` of an item, its main one when none. NewValue { scope, operation, stations, pins }: where a new item goes.
+pub struct RegistryVault;   // ::new(Arc<Vault>): guacara_api::SecretProvider over the same values. Item = `value/<id>`, place = its scope, write options = NewValue.
+//   A value that is one secret text is an item of kind `token` with the field `value` and is stored as that text; any other item is stored whole, behind `guacara-item:`.
+//   An item under a key this vault is no member of: listed with `sealed_for`, read, written and held as Outcome::Sealed, removed without a key. It judges no caller: whoever serves it does.
+//   The login of an account (a public field `login_kind`) is written only with `expect`. Holds are `hold/<id>` (what proves one is kept as SHA-256), timed by the Registry's clock.
 // Scope-key records and secret requests are signed (sealing::signing). Strict by default: a Vault with no root refuses every record.
 pub struct SigningKey; pub struct PublicKey;   // Ed25519: SigningKey::generate() ::from_text(pkcs8 base64) .to_text() .public_key(); PublicKey::parse("ed25519:HEX") .to_text()
 pub enum Purpose { ScopeKeyRecords, SecretRequests, StationSealing, SecretAnswers, Headquarters, SecretPrompts, SecretFrontends, HostGrants } // kebab-case
