@@ -575,19 +575,43 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
     }
   }
 
-  /// Signs [account] in again, where this person may and its service is one a server signs in to.
-  Widget? _signInAgain(PoolAccountSummary account) {
+  /// [account] as the sign-in dialog takes it, where this person may sign it in from here.
+  AgainAccount? _again(PoolAccountSummary account) {
+    final service = _serviceOf(account);
     final may = _offers.pool(account.pool)?.mayAdd ?? false;
-    if (!may || _offers.service(account.service) == null) return null;
-    return AccountDialogButton(
-      board: widget.board,
-      again: (
-        service: account.service,
-        pool: account.pool,
-        account: account.account,
-      ),
+    if (!may || service == null) return null;
+    return (
+      service: service.id,
+      pool: account.pool,
+      account: account.account,
     );
   }
+
+  OfferedService? _serviceOf(PoolAccountSummary account) =>
+      _offers.serviceFor(account.provider, account.handler);
+
+  /// Why this person cannot sign [account] in from here; null where they can.
+  String? _whyNotAgain(PoolAccountSummary account) {
+    if (_again(account) != null) return null;
+    if (widget.board.poolManageOperations.isEmpty) {
+      return 'Signing it in again takes the right to manage accounts.';
+    }
+    if (identical(_offers, AccountOffers.none)) {
+      return 'What can be signed in to could not be read: reload the page.';
+    }
+    if (_serviceOf(account) == null) {
+      return 'It cannot be signed in from here: it uses the login of the '
+          'machine it runs on.';
+    }
+    return 'Its pool is open to Operations you do not manage, so you cannot '
+        'sign it in again.';
+  }
+
+  /// The button that signs [account] in again; null where [_whyNotAgain] says why.
+  Widget? _signInAgain(PoolAccountSummary account) => switch (_again(account)) {
+    null => null,
+    final again => AccountDialogButton(board: widget.board, again: again),
+  };
 
   /// Why an account needs a person, and what helps: signing in again from here, else the command to
   /// run on a host.

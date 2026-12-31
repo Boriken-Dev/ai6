@@ -23,6 +23,11 @@ class _Gateway {
   _Gateway({this.config = const ['config.read', 'config.manage']});
 
   final List<String> config;
+
+  /// What the gateway signs in to, and the accounts beyond alpha and beta.
+  Map<String, Object?> offers = offered();
+  final others = <Map<String, Object?>>[];
+
   final writes = <http.Request>[];
 
   final record = <String, Object?>{
@@ -86,11 +91,14 @@ class _Gateway {
           return http.Response('', path.endsWith('/rename') ? 204 : 202);
         }
         if (path == '/v1/user/sign-in/services') {
-          return http.Response.bytes(dartToWire(offered()), 200);
+          return http.Response.bytes(dartToWire(offers), 200);
         }
         if (path.endsWith('/pools') && path.contains('/operations/')) {
           return http.Response(
-            jsonEncode({'operation_id': 'G', 'accounts': accounts}),
+            jsonEncode({
+              'operation_id': 'G',
+              'accounts': [...accounts, ...others],
+            }),
             200,
           );
         }
@@ -289,6 +297,69 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Sign in again'));
     await tester.pumpAndSettle();
     expect(find.text('Sign in to alpha'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a login is signed in again from its Edit', (tester) async {
+    await open(tester);
+    await choose(tester, 'login-menu-team/alpha', 'Edit');
+    await tester.tap(find.byKey(const Key('account-edit-sign-in')));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in to alpha'), findsOneWidget);
+    expect(find.byKey(const Key('account-edit-sign-in')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a login of another handler\'s name is signed in again to the '
+      'service that gives it one', (tester) async {
+    final gateway = _Gateway();
+    (gateway.offers['services']! as List<Object?>).add({
+      'id': 'grok',
+      'title': 'Grok',
+      'handlers': ['acp'],
+      'methods': [
+        {
+          'id': 'device',
+          'title': 'Device code',
+          'steps': ['open_url', 'user_code'],
+          'inputs': <String, Object?>{},
+          'keeps': 'login',
+          'stations': ['station-a'],
+        },
+      ],
+      'unavailable': <Object?>[],
+    });
+    gateway.others.add({...account('gamma'), 'handler': 'acp'});
+    await open(tester, gateway: gateway);
+    expect(find.text('Grok'), findsWidgets);
+    await choose(tester, 'login-menu-team/gamma', 'Edit');
+    await tester.tap(find.byKey(const Key('account-edit-sign-in')));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in to gamma'), findsOneWidget);
+    expect(find.text('Device code'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a login no server signs in says why, in Edit and in its menu', (
+    tester,
+  ) async {
+    final gateway = _Gateway()
+      ..others.add({...account('gamma'), 'handler': 'antigravity'});
+    await open(tester, gateway: gateway);
+    await choose(tester, 'login-menu-team/gamma', 'Edit');
+    final why = find.textContaining('uses the login of the machine');
+    expect(why, findsOneWidget);
+    expect(find.byKey(const Key('account-edit-sign-in')), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(why, findsNothing);
+    final menu = find.byKey(const ValueKey('login-menu-team/gamma'));
+    await tester.ensureVisible(menu);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Sign in again'));
+    await tester.pumpAndSettle();
+    expect(why, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

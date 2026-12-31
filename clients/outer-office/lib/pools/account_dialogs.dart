@@ -93,13 +93,16 @@ typedef AccountSettings = ({
 });
 
 /// The Edit dialog of an account: [record] while the person may change its pool's record (runs at
-/// once, priority), [stations] while they may change who holds its login.
+/// once, priority), [stations] while they may change who holds its login. It signs the account in
+/// again through [onSignIn], or says [whyNotAgain].
 class AccountEditDialog extends StatefulWidget {
   const AccountEditDialog({
     required this.name,
     required this.record,
     required this.maxConcurrent,
     required this.priority,
+    required this.onSignIn,
+    this.whyNotAgain,
     this.stations,
     this.notes = const [],
     super.key,
@@ -110,6 +113,10 @@ class AccountEditDialog extends StatefulWidget {
   final int? maxConcurrent;
   final int priority;
   final List<String>? stations;
+
+  /// Told that the dialog closed to sign the account in again.
+  final VoidCallback onSignIn;
+  final String? whyNotAgain;
 
   /// What the record and its provider say of it.
   final List<String> notes;
@@ -157,6 +164,18 @@ class _AccountEditDialogState extends State<AccountEditDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 12,
       children: [
+        if (widget.whyNotAgain case final why?)
+          Text(why)
+        else
+          OutlinedButton.icon(
+            key: const Key('account-edit-sign-in'),
+            onPressed: () {
+              widget.onSignIn();
+              Navigator.pop(context);
+            },
+            icon: const Icon(Icons.login),
+            label: const Text('Sign in again'),
+          ),
         if (widget.record) ...[
           TextField(
             key: const Key('account-edit-runs'),

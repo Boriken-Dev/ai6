@@ -40,6 +40,7 @@ class OfferedMethod {
       steps = _texts(map['steps']),
       inputs = _map(map['inputs']),
       keepsSecret = map['keeps'] == 'secret',
+      keepsLogin = map['keeps'] == 'login',
       stations = _texts(map['stations']);
 
   final String id, title, description;
@@ -51,6 +52,9 @@ class OfferedMethod {
   /// What it makes is stored as a secret: that takes the right to store one, and it cannot be kept
   /// to some Stations.
   final bool keepsSecret;
+
+  /// What it gives is a harness's own login.
+  final bool keepsLogin;
 
   /// The Stations it can be done at now.
   final List<String> stations;
@@ -178,6 +182,20 @@ class AccountOffers {
 
   OfferedService? service(String? id) =>
       services.where((each) => each.id == id).firstOrNull;
+
+  /// The service an account is signed in to: its [provider]'s, else the one that gives its
+  /// [handler] a login.
+  OfferedService? serviceFor(String? provider, String handler) =>
+      service(provider ?? handler) ??
+      (provider != null
+          ? null
+          : services
+                .where(
+                  (each) =>
+                      each.handlers.contains(handler) &&
+                      each.methods.any((method) => method.keepsLogin),
+                )
+                .firstOrNull);
 
   OfferedPool? pool(String? id) =>
       pools.where((each) => each.id == id).firstOrNull;

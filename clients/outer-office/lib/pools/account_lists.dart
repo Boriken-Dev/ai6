@@ -76,7 +76,7 @@ String? _checkedWords(PoolAccountSummary account) {
 
 /// The Logins and Pools tabs: their rows and what a person does to them.
 extension _AccountLists on _AccountPoolsPageState {
-  String _serviceName(String id) => _offers.service(id)?.title ?? id;
+  String _serviceName(String id) => _offers.serviceFor(null, id)?.title ?? id;
 
   bool get _editsRecords =>
       !widget.board.demo && widget.board.canManageRecords('pools');
@@ -240,10 +240,12 @@ extension _AccountLists on _AccountPoolsPageState {
     final read = _readIn(row);
     final manage = account.login == null ? null : _manageIn(row);
     final edits = _editsRecords;
-    final again =
-        (_offers.pool(account.pool)?.mayAdd ?? false) &&
-        _offers.service(account.service) != null;
-    if (read == null && manage == null && !edits && !again) return null;
+    if (read == null &&
+        manage == null &&
+        !edits &&
+        _again(account) == null) {
+      return null;
+    }
     return ToolMenu(
       key: ValueKey('login-menu-$name'),
       icon: Icons.more_vert,
@@ -259,15 +261,10 @@ extension _AccountLists on _AccountPoolsPageState {
             label: 'Rename',
             onPressed: () => unawaited(_renameLogin(account)),
           ),
-        if (again)
-          ShellMenuItem(
-            label: 'Sign in again',
-            onPressed: () => _openDialog?.call((
-              service: account.service,
-              pool: account.pool,
-              account: account.account,
-            )),
-          ),
+        ShellMenuItem(
+          label: 'Sign in again',
+          onPressed: () => _openAgain(account),
+        ),
         if (edits)
           ShellMenuItem(
             label: 'Move to another pool',
@@ -315,9 +312,24 @@ extension _AccountLists on _AccountPoolsPageState {
     if (mounted) unawaited(_load());
   }
 
+  /// Opens the sign-in dialog for [account], or says why it cannot.
+  void _openAgain(PoolAccountSummary account) {
+    final again = _again(account);
+    final open = _openDialog;
+    if (again != null && open != null) {
+      open(again);
+      return;
+    }
+    OoNotice.of(context).show(
+      _whyNotAgain(account) ??
+          'Signing it in again takes the right to manage accounts.',
+    );
+  }
+
   Future<void> _editLogin(_Login row) async {
     final account = row.row;
     final manage = account.login == null ? null : _manageIn(row);
+    var signIn = false;
     final edited = await showDialog<AccountSettings>(
       context: context,
       builder: (context) => AccountEditDialog(
@@ -327,8 +339,14 @@ extension _AccountLists on _AccountPoolsPageState {
         priority: account.priority,
         stations: manage == null ? null : account.login!.stations,
         notes: account.notices,
+        whyNotAgain: _whyNotAgain(account),
+        onSignIn: () => signIn = true,
       ),
     );
+    if (signIn && mounted) {
+      _openAgain(account);
+      return;
+    }
     if (edited == null || !mounted) return;
     if (manage != null) {
       for (final station in edited.add) {
