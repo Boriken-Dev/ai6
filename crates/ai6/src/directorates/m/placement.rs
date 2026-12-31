@@ -1272,28 +1272,25 @@ mod tests {
     }
 
     #[test]
-    fn a_check_in_carries_resources_and_one_without_them_reads_as_unknown() {
+    fn a_check_in_carries_resources_and_one_without_them_is_unknown_and_a_malformed_one_is_refused()
+    {
         use crate::directorates::registry::backend::StationStore;
         use crate::directorates::registry::store::FileRegistry;
         let root = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(root.path());
-        let check_in = |document| serde_json::from_value(document).unwrap();
+        let check_in = |document| serde_json::from_value::<crate::wire::CheckIn>(document);
         registry
             .check_in(
                 "new",
                 check_in(serde_json::json!({"resources": {
                     "cpus": 8.0, "cpu_percent": 12.5, "memory_total_mb": 16384,
                     "memory_available_mb": 9000, "sampled_at": 1_700_000_000
-                }})),
+                }}))
+                .unwrap(),
             )
             .unwrap();
         registry.check_in("old", Default::default()).unwrap();
-        registry
-            .check_in(
-                "odd",
-                check_in(serde_json::json!({"resources": "not resources"})),
-            )
-            .unwrap();
+        assert!(check_in(serde_json::json!({"resources": "not resources"})).is_err());
         let facts: BTreeMap<String, StationFacts> = registry
             .stations(Duration::MAX)
             .unwrap()
@@ -1309,7 +1306,6 @@ mod tests {
         assert_eq!(resources.memory_used(), Some((16384.0 - 9000.0) / 16384.0));
         assert_eq!(resources.cpu_busy(), Some(0.125));
         assert_eq!(facts["old"].resources, None);
-        assert_eq!(facts["odd"].resources, None, "a malformed value is ignored");
     }
 
     fn policy() -> OperationPolicy {

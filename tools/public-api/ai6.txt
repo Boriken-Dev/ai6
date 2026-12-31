@@ -20349,6 +20349,7 @@ pub ai6::wire::sign_in::SignInUnderWay::id: alloc::string::String
 pub ai6::wire::sign_in::SignInUnderWay::pool: alloc::string::String
 pub ai6::wire::sign_in::SignInUnderWay::service: alloc::string::String
 pub ai6::wire::sign_in::SignInUnderWay::station: alloc::string::String
+pub const ai6::wire::sign_in::NOT_INSTALLED: &str
 pub const ai6::wire::sign_in::OFFERS_PATH: &str
 pub const ai6::wire::sign_in::SIGN_IN: &str
 pub const ai6::wire::sign_in::SOCKET_PATH: &str
