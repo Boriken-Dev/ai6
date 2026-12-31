@@ -94,6 +94,9 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   (Missions done, failed, stalled and the incidents charged to it), the model occupying the
   codename, the clearance it works at, a coming retirement and a promotion waiting for green
   ink; with `agent.configure`, lower its clearance there or restore the configured one.
+  An Agent's form lists its models in order (service, model, effort, pool, whether each can run
+  now) to add, change, remove and reorder, and how a Run picks among them; its **Models and
+  quota** tab shows the same list with the pool accounts and holds.
   Its Roles tab holds the Operation-scoped Agent roles (purpose and policy).
 - A Station (route `stations?station_id=…`) is a charge: Online or Dark, the last check-in,
   its roles, running Runs of its capacity, resources as last sampled (**Not reported**

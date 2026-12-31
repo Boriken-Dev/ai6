@@ -15,6 +15,7 @@ import '../shell/operation_names.dart';
 import '../theme/oo_icon.dart';
 import 'agent_hub.dart' show agentHubRoute;
 import 'agent_changes.dart';
+import 'agent_models.dart';
 import 'scorecard.dart';
 import '../wire/vocabularies.dart';
 
@@ -195,7 +196,7 @@ class HoldSummary {
   ].join(': ');
 }
 
-const _defaultModel = "The handler's default model";
+const _defaultModel = 'Default model';
 
 /// One way an Agent's roster record says it reaches its model.
 @immutable
@@ -345,11 +346,10 @@ class AgentSummary {
     );
   }
 
-  /// What the card says of its model: each route its record gives, the date only from a tenure
-  /// of that same model. With no record to read, what ran last, and nothing when nothing did:
-  /// an empty history does not mean the handler's default.
+  /// What the table says of its models: each entry its record gives, in order, the date only
+  /// from a tenure of that same model. With no record to read, what ran last, and nothing when
+  /// nothing did: an empty history does not mean the service's default.
   List<String> get modelLabels {
-    String name(String? model) => model == null ? '' : 'Model $model';
     String since(String? model) {
       final last = modelHistory.lastOrNull;
       return last == null || last.model != model
@@ -360,21 +360,25 @@ class AgentSummary {
     if (routes.isEmpty) {
       final last = modelHistory.lastOrNull;
       if (last == null) return const [];
-      return [
-        '${last.model == null ? _defaultModel : name(last.model)}'
-            '${since(last.model)}',
-      ];
+      return ['${last.model ?? _defaultModel}${since(last.model)}'];
     }
+    const room = AgentRoom();
     return [
       for (final route in routes)
         [
-          '${route.model == null ? _defaultModel : name(route.model)}'
-              '${since(route.model)}',
-          if (route.handler case final handler?) 'handler $handler',
+          '${route.model ?? _defaultModel}${since(route.model)}',
+          if (route.handler case final handler?) room.service(handler),
           if (route.pool case final pool?) 'pool $pool',
-        ].join(', '),
+        ].join(' · '),
     ];
   }
+
+  /// The models alone, each once, for the one line a phone has.
+  List<String> get modelNames => {
+    for (final route in routes) route.model ?? _defaultModel,
+    if (routes.isEmpty)
+      if (modelHistory.lastOrNull case final last?) last.model ?? _defaultModel,
+  }.toList();
 
   /// The models that ran here before the one it has now, oldest first.
   List<String> get earlierModels {
@@ -621,7 +625,7 @@ class _AgentsPageState extends State<AgentsPage>
                         'Agent $named is not in Operation ${OperationNames.of(operation!)}.',
                     },
                     body:
-                        'An Agent is a codename with a handler and model; the '
+                        'An Agent is a codename with a list of models; the '
                         'roster names them.',
                   )
           : Column(
@@ -671,10 +675,11 @@ class _AgentsPageState extends State<AgentsPage>
                     facets: [
                       OoFacet(
                         id: 'handler',
-                        label: 'Handler',
+                        label: 'Service',
                         values: (row) => [
                           for (final route in row.row.routes) ?route.handler,
                         ],
+                        valueLabel: const AgentRoom().service,
                       ),
                     ],
                     columns: _columns(
@@ -715,7 +720,7 @@ class _AgentsPageState extends State<AgentsPage>
         [final first, ...final more] => '$first +${more.length}',
       },
       rest: [
-        agent.modelLabels.firstOrNull,
+        if (agent.modelNames.isNotEmpty) agent.modelNames.join(', '),
         agent.clearance,
         agent.operation.label,
         operationsInShort(row.operations),
@@ -755,8 +760,8 @@ class _AgentsPageState extends State<AgentsPage>
     required bool several,
   }) {
     final theme = Theme.of(context);
-    String? handler(OoGrouped<AgentSummary> row) =>
-        row.row.routes.map((route) => route.handler).nonNulls.firstOrNull;
+    String? model(OoGrouped<AgentSummary> row) =>
+        row.row.modelNames.firstOrNull;
     return [
       OoColumn(
         id: 'agent',
@@ -801,21 +806,23 @@ class _AgentsPageState extends State<AgentsPage>
       ),
       OoColumn(
         id: 'handler',
-        label: 'Handler and model',
+        label: 'Models',
         flex: 3,
-        sortKey: handler,
+        sortKey: model,
         cell: (context, row) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              [
-                ...row.row.modelLabels,
-                if (row.row.lastMissionAt case final at?)
-                  'last Mission ${_date(at)}',
-                if (!row.row.posted) 'not posted',
-              ].join(' · '),
-              style: theme.textTheme.bodySmall,
-            ),
+            for (final label in row.row.modelLabels)
+              Text(label, style: theme.textTheme.bodySmall),
+            if (row.row.lastMissionAt != null || !row.row.posted)
+              Text(
+                [
+                  if (row.row.lastMissionAt case final at?)
+                    'last Mission ${_date(at)}',
+                  if (!row.row.posted) 'not posted',
+                ].join(' · '),
+                style: theme.textTheme.bodySmall,
+              ),
             if (row.row.earlierModels case final earlier
                 when earlier.isNotEmpty)
               Text(

@@ -1416,8 +1416,8 @@ and `sessions` (the harness's own sessions a Run may resume, with `incomplete` w
 short) — is one of three outcomes: **known** with its values, **unknown** with the reason it could
 not say, or **not supported** declared by the handler when its harness has no such question. A
 missing report is never read as not supported. `ai6ctl models`, the Pools page (`roster.read`) and
-the Agent form in Outer Office show each part's outcome; typing a model or effort by hand in the
-Agent form stays possible beside an unknown list.
+a model's **More settings** on the Agent form in Outer Office show each part's outcome; typing a
+model or effort by hand there stays possible beside an unknown list.
 
 - **Claude Code** answers an `initialize` control request with the models its login can pick and
   the efforts each model takes (the five `--effort` values where a model supports effort), its five

@@ -84,6 +84,16 @@ purpose = "Own a bounded Mission and coordinate its delivery within the Operatio
 policy = "Follow the Mission brief and Operation rules; request authorization for restricted actions."
 ```
 
+Outer Office shows an Agent's models as one ordered list above the rest of its form. Each entry
+says the service, model and effort, the pool when it names one, and whether it can run now (room,
+used up and when it is back, a sign-in needed, or not installed on any Station), as far as the
+gateway tells you. Add, change, remove and reorder entries there; an entry's **More settings**
+opens everything else it holds. One plain entry is saved as `handler`, `model` and `effort`,
+several as `route`, and a list you did not touch is saved as it was. Under the list you choose
+`balance`: the model with the most usage left (`headroom`), or the first in the list with usage
+left (`priority`, where a route's own `priority` number goes before the order). Another stored
+value is shown and kept.
+
 An `[agent.<codename>]` record takes these keys. Its `budget` table is on the
 [Medical](medical.md#budgets) page.
 

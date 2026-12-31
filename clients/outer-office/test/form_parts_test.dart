@@ -141,9 +141,13 @@ void main() {
 
   group('a choice no longer offered', () {
     testWidgets('is marked, stays, and is saved as it was', (tester) async {
-      final roster = await openRecord(tester, 'agents', {'handler': 'gone'});
+      final roster = await openRecord(tester, 'secret_providers', {
+        'provider': 'gone',
+      });
       expect(find.text('gone (not offered now)'), findsWidgets);
-      expect(await save(tester, roster, 'agents/k'), {'handler': 'gone'});
+      expect(await save(tester, roster, 'secret_providers/k'), {
+        'provider': 'gone',
+      });
     });
   });
 }

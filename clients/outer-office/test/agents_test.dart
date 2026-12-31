@@ -262,24 +262,13 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('1 quarantined in every Operation'), findsOneWidget);
-      expect(
-        find.textContaining('Model sonnet since 2028-08-'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('sonnet since 2028-08-'), findsOneWidget);
       expect(
         find.text('Earlier: opus 2027-01-15 to 2028-08-16'),
         findsOneWidget,
       );
       expect(find.textContaining('default'), findsNothing);
-      expect(
-        find.textContaining('Model fable, handler claude'),
-        findsOneWidget,
-      );
-      expect(find.text('Earlier: sonnet from 2028-08-16'), findsOneWidget);
-      expect(
-        find.textContaining('Model fable, handler claude'),
-        findsOneWidget,
-      );
+      expect(find.text('fable · Claude Code'), findsOneWidget);
       expect(find.text('Earlier: sonnet from 2028-08-16'), findsOneWidget);
       expect(find.text('field (configured desk)'), findsOneWidget);
       expect(find.text('Desk duty from 2030-01-31'), findsOneWidget);
@@ -510,7 +499,7 @@ void main() {
     },
   );
 
-  group('the model an Agent card shows', () {
+  group('the models an Agent row names', () {
     AgentSummary summary(Map<String, dynamic> fields) => AgentSummary.fromJson({
       'agent': '007',
       'posted': true,
@@ -531,11 +520,11 @@ void main() {
         ],
         'model_history': const [],
       });
-      expect(agent.modelLabels, ['Model fable, handler claude']);
+      expect(agent.modelLabels, ['fable · Claude Code']);
       expect(agent.earlierModels, isEmpty);
     });
 
-    test('an Agent with routes shows each, with its pool', () {
+    test('an Agent with several models names each, with its pool', () {
       final agent = summary({
         'routes': [
           {'handler': 'acp', 'model': 'grok-4.7', 'pool': 'grok-free'},
@@ -544,9 +533,10 @@ void main() {
         'model_history': const [],
       });
       expect(agent.modelLabels, [
-        'Model grok-4.7, handler acp, pool grok-free',
-        'Model gemini-free, handler claude',
+        'grok-4.7 · ACP agent · pool grok-free',
+        'gemini-free · Claude Code',
       ]);
+      expect(agent.modelNames, ['grok-4.7', 'gemini-free']);
     });
 
     test('a changed model: the record wins and what ran stays as history', () {
@@ -556,7 +546,7 @@ void main() {
         ],
         'model_history': const [opus, sonnet],
       });
-      expect(agent.modelLabels, ['Model fable, handler claude']);
+      expect(agent.modelLabels, ['fable · Claude Code']);
       expect(agent.earlierModels, [
         'opus 2027-01-15 to 2028-08-16',
         'sonnet from 2028-08-16',
@@ -570,22 +560,18 @@ void main() {
         ],
         'model_history': const [opus, sonnet],
       });
-      expect(agent.modelLabels, [
-        'Model sonnet since 2028-08-16, handler claude',
-      ]);
+      expect(agent.modelLabels, ['sonnet since 2028-08-16 · Claude Code']);
       expect(agent.earlierModels, ['opus 2027-01-15 to 2028-08-16']);
     });
 
-    test('no model set: the handler\'s default, and only then', () {
+    test('no model set: the default, and only then', () {
       final agent = summary({
         'routes': [
           {'handler': 'claude', 'model': null},
         ],
         'model_history': const [],
       });
-      expect(agent.modelLabels, [
-        "The handler's default model, handler claude",
-      ]);
+      expect(agent.modelLabels, ['Default model · Claude Code']);
     });
 
     test(
@@ -596,7 +582,7 @@ void main() {
             'routes': const [],
             'model_history': const [sonnet],
           }).modelLabels,
-          ['Model sonnet since 2028-08-16'],
+          ['sonnet since 2028-08-16'],
         );
         expect(
           summary({'routes': const [], 'model_history': const []}).modelLabels,

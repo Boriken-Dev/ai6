@@ -236,7 +236,7 @@ void main() {
   );
   const demoTabs = {
     'standing': 'Standing',
-    'routes': 'Routes and quota',
+    'routes': 'Models and quota',
     'scorecard': 'Scorecard',
     'loadout': 'Loadout and MCP',
     'missions': 'Missions and reviews',
@@ -275,9 +275,9 @@ void main() {
   ) async {
     final reported = await _open(tester, _demo(), '/agents?agent=007');
     expect(_shown(tester), 'Standing');
-    await tester.tap(find.text('Routes and quota'));
+    await tester.tap(find.text('Models and quota'));
     await tester.pumpAndSettle();
-    expect(_shown(tester), 'Routes and quota');
+    expect(_shown(tester), 'Models and quota');
     expect(locations(reported).last, ('/agents?tab=routes&agent=007', false));
     await browserBackTo(tester, '/agents?agent=007');
     expect(_shown(tester), 'Standing');
@@ -312,11 +312,8 @@ void main() {
     tester,
   ) async {
     await _open(tester, _demo(), '/agents?agent=moneypenny&tab=routes');
-    expect(_shown(tester), 'Routes and quota');
-    expect(
-      find.textContaining('acp · grok-4.7 · pool grok-free'),
-      findsOneWidget,
-    );
+    expect(_shown(tester), 'Models and quota');
+    expect(find.text('1. ACP agent · grok-4.7'), findsOneWidget);
     expect(find.byKey(const ValueKey('limit-grok-free-free')), findsOneWidget);
     expect(find.textContaining('Limited, back'), findsOneWidget);
     expect(find.textContaining('tokens 91.0%'), findsOneWidget);
@@ -335,7 +332,7 @@ void main() {
         _signedIn(const ['agent.read'], roster: const ['roster.read']),
         '/agents?agent=moneypenny&tab=routes',
       );
-      expect(find.textContaining('claude · gemini-free'), findsOneWidget);
+      expect(find.textContaining('Claude Code · gemini-free'), findsOneWidget);
       expect(find.textContaining('Limited, back'), findsOneWidget);
     },
   );
@@ -362,7 +359,7 @@ void main() {
       _signedIn(const ['agent.read', 'agent.configure'], requests: requests),
       '/agents?agent=008&tab=routes',
     );
-    expect(find.text('claude · opus · pool team'), findsOneWidget);
+    expect(find.text('1. Claude Code · opus'), findsOneWidget);
     expect(find.textContaining('Limited, back'), findsOneWidget);
     expect(
       find.text('Route claude · opus · pool team held by alice: slow'),
