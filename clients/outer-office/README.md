@@ -294,7 +294,9 @@ Moneypenny's views come from the gateway after sign-in: `lib/wire/vocabularies.d
 `GET /v1/user/schemas` and `lib/assistant/views_catalog.dart` reads `GET /v1/user/view-catalog`.
 `lib/wire/vocabularies.g.dart` and `view_catalog.g.dart` are the copies of the version the app was built
 with, for the preview, the tests and a gateway that does not serve them; `app_routes.g.dart` is the
-table of the app's pages and their fields. The same `settings_reference` command writes all three.
+table of the app's pages and their fields, and `enums.g.dart` holds the enums the app must know when
+it is built (the permission modes and what each lets through among them), which only a new build
+changes. The same `settings_reference` command writes them all.
 [What Outer Office reads from the gateway](../../docs/clients.md#what-outer-office-reads-from-the-gateway)
 says what happens when the two are of different versions.
 
