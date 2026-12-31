@@ -2332,6 +2332,20 @@ pub struct LedgerSettings {
     #[schema(title = "Longest wait before a ledger write")]
     #[map(default = LedgerSettings::default().batch_wait)]
     pub batch_wait: Seconds,
+    /// Seconds a piece of an answer is held for the pieces after it, which join it in one ledger
+    /// line; a Station killed mid-turn loses what it holds. Whatever else the Run does writes the
+    /// line first. `0` writes each piece as it arrives. People attached to the Run are sent every
+    /// piece at once, whatever this says.
+    #[schema(title = "Longest wait to join an answer's pieces")]
+    #[map(default = LedgerSettings::default().join_wait)]
+    pub join_wait: Seconds,
+    /// Bytes of an answer's joined pieces past which the line is written at once, however short
+    /// they waited. `0` gives each piece its own line, written with the batch as any other; `none`
+    /// leaves it to the wait and to `[registry.limits.ledgers] line_bytes`, half of which a
+    /// joined line never passes.
+    #[schema(title = "Longest joined answer line", format = "bytes")]
+    #[map(default = LedgerSettings::default().join_bytes)]
+    pub join_bytes: Limit,
     /// Whether the values of the secrets the Station issued to a Run (its environment, at least
     /// `[secrets] min_matched_bytes` long) are replaced in the ledger, which records how many
     /// it replaced. Off keeps them as the Run saw them: anyone who can read the
@@ -2388,6 +2402,8 @@ impl Default for LedgerSettings {
             keep: true,
             batch_lines: 32,
             batch_wait: Seconds(std::time::Duration::from_secs(2)),
+            join_wait: Seconds(std::time::Duration::from_secs(1)),
+            join_bytes: Limit::at(16 * KIB),
             redact_issued_secrets: true,
             seed_bytes: Limit::at(384 * KIB),
             seed_new_runs: true,

@@ -8,6 +8,10 @@
 //! (`[ledger] batch_lines`, `batch_wait`), so a Station killed mid-turn leaves the ledger up to
 //! its last batch. One ledger serves a Mission across its Runs: a line's `_meta` names its Run.
 //!
+//! The pieces an answer streams in are one line: they are held up to `[ledger] join_wait` or
+//! `join_bytes`, and whatever else the Run does writes them first. Only what is stored is joined;
+//! a person attached to the Run is sent each piece as it arrives.
+//!
 //! What a ledger holds of a tool call is what the handler's event says: the tool's name, not
 //! its input. A handler's own record (the Run context) keeps the rest.
 
@@ -113,9 +117,27 @@ pub(super) struct MissionLedger {
     facts: Option<TurnFacts>,
     /// Its Run ended and none has written into it since: it is let go of once its lines are written.
     ended: bool,
-    /// The end of the agent's text that could begin a secret, with its Run and time: redaction
-    /// reads one line at a time, so it is written with what follows it.
-    split: Option<(Option<String>, String, f64)>,
+    /// The agent's text that is not yet a line.
+    said: Option<Said>,
+    /// A line reached `[ledger] join_bytes`, so what is pending is written now.
+    full: bool,
+}
+
+/// Pieces of one Run's answer on their way to being one line.
+struct Said {
+    run: Option<String>,
+    text: String,
+    /// The bytes `text` takes inside a line, escaped.
+    escaped: usize,
+    /// When the first piece was said, which is the line's time.
+    at: f64,
+    /// When the Station took it.
+    since: Instant,
+}
+
+/// The bytes `text` takes as a JSON string's content.
+fn escaped_len(text: &str) -> usize {
+    serde_json::to_string(text).map_or(text.len(), |quoted| quoted.len() - 2)
 }
 
 /// What one write carries, taken out of its ledger so that the Registry is written without the
@@ -182,7 +204,8 @@ impl MissionLedger {
             redactions: None,
             facts: None,
             ended: false,
-            split: None,
+            said: None,
+            full: false,
         };
         ledger.header.created_at = Some(stamp(unix_now()));
         match store.run_ledger(mission) {
@@ -254,7 +277,7 @@ impl MissionLedger {
         if self.open {
             self.push(run, Line::turn_end(Stop::Acp(StopReason::Cancelled)), at);
         }
-        self.write_split();
+        self.write_said();
         self.write_line(
             LineMeta {
                 run,
@@ -268,6 +291,13 @@ impl MissionLedger {
 
     /// An event the Run `run` reported.
     pub(super) fn event(&mut self, run: Option<&str>, event: &AgentEvent, at: f64) {
+        // Anything the Run does ends the text before it, but what only counts or says it is busy.
+        if !matches!(
+            event.kind.as_str(),
+            TEXT_EVENT | TURN_FACTS_EVENT | "usage" | "model-usage" | "working"
+        ) {
+            self.write_said();
+        }
         match event.kind.as_str() {
             TEXT_EVENT => {
                 if let Some(text) = event.text.as_deref().filter(|text| !text.is_empty()) {
@@ -339,39 +369,89 @@ impl MissionLedger {
         }
     }
 
-    /// Queues `text` of the agent's, but for an end that a secret could begin.
+    /// Holds `text` of the agent's for more of the same Run to join it.
     fn say(&mut self, run: Option<&str>, text: &str, at: f64) {
-        if self.redactor.is_none() {
-            self.push(run, message_chunk(text), at);
-            return;
+        let escaped = escaped_len(text);
+        // Half a line's bound, which leaves the rest for its envelope and what redaction adds.
+        let room = self.line_bytes.map_or(usize::MAX, |bytes| bytes / 2);
+        if self
+            .said
+            .as_ref()
+            .is_some_and(|said| said.run.as_deref() != run)
+        {
+            self.write_said();
+        } else if self
+            .said
+            .as_ref()
+            .is_some_and(|said| said.escaped.saturating_add(escaped) > room)
+        {
+            self.release();
         }
-        let mut said = match self.split.take() {
-            Some((of, held, _)) if of.as_deref() == run => held + text,
-            other => {
-                self.split = other;
-                self.write_split();
-                text.to_owned()
-            }
-        };
-        let cut = cut_before_secret(&said, self.secrets.iter().map(String::as_str));
-        let rest = said.split_off(cut);
-        if !said.is_empty() {
-            self.write_line(LineMeta::of(run), message_chunk(&said), at);
-        }
-        if !rest.is_empty() {
-            self.split = Some((run.map(str::to_owned), rest, at));
+        let said = self.said.get_or_insert_with(|| Said {
+            run: run.map(str::to_owned),
+            text: String::new(),
+            escaped: 0,
+            at,
+            since: Instant::now(),
+        });
+        said.text.push_str(text);
+        said.escaped += escaped;
+        let most = self.settings.join_bytes.or_max();
+        if said.text.len() >= most || said.escaped >= room {
+            self.release();
+            // At 0 nothing is joined, and the line waits for its batch as any other.
+            self.full = most > 0;
         }
     }
 
-    /// Queues what [`MissionLedger::say`] kept back: nothing of the agent's text follows it.
-    fn write_split(&mut self) {
-        if let Some((run, text, at)) = self.split.take() {
-            self.write_line(LineMeta::of(run.as_deref()), message_chunk(&text), at);
+    /// Queues the held text as a line while the answer goes on: all of it but an end that could
+    /// begin a secret, which is read with what follows it.
+    fn release(&mut self) {
+        let Some(mut said) = self.said.take() else {
+            return;
+        };
+        let cut = if self.redactor.is_some() {
+            cut_before_secret(&said.text, self.secrets.iter().map(String::as_str))
+        } else {
+            said.text.len()
+        };
+        let rest = said.text.split_off(cut);
+        if !said.text.is_empty() {
+            let meta = LineMeta::of(said.run.as_deref());
+            self.write_line(meta, message_chunk(&said.text), said.at);
+            self.waited_since(said.since);
         }
+        if !rest.is_empty() {
+            said.escaped = escaped_len(&rest);
+            said.text = rest;
+            said.since = Instant::now();
+            self.said = Some(said);
+        }
+    }
+
+    /// Queues all of the held text: nothing of the agent's follows it in this line.
+    fn write_said(&mut self) {
+        if let Some(said) = self.said.take() {
+            let meta = LineMeta::of(said.run.as_deref());
+            self.write_line(meta, message_chunk(&said.text), said.at);
+            self.waited_since(said.since);
+        }
+    }
+
+    /// What was just queued waits for the batch from when it was said, not from now.
+    fn waited_since(&mut self, since: Instant) {
+        self.oldest = self.oldest.map(|oldest| oldest.min(since));
+    }
+
+    /// Whether the held text has waited `[ledger] join_wait`.
+    fn said_long_enough(&self) -> bool {
+        self.said
+            .as_ref()
+            .is_some_and(|said| said.since.elapsed() >= self.settings.join_wait.0)
     }
 
     fn end(&mut self, run: Option<&str>, stop: Stop, error: Option<String>, at: f64) {
-        self.write_split();
+        self.write_said();
         let facts = self.facts.take();
         if self.open {
             let record = facts
@@ -400,7 +480,7 @@ impl MissionLedger {
         turn: Option<&coqui_acp_history::TurnRecord>,
         at: f64,
     ) {
-        self.write_split();
+        self.write_said();
         self.write_line(
             LineMeta {
                 turn,
@@ -411,7 +491,7 @@ impl MissionLedger {
         );
     }
 
-    /// [`MissionLedger::push_with`], leaving what was kept back of the agent's text where it is.
+    /// [`MissionLedger::push_with`], leaving the held text where it is.
     fn write_line(&mut self, meta: LineMeta<'_>, mut line: Line, at: f64) {
         if self.broken {
             return;
@@ -474,9 +554,12 @@ impl MissionLedger {
         self.dropped += over;
     }
 
-    /// Whether a batch is due: full, or its oldest line has waited the batch wait.
+    /// Whether a write is due: the batch is full or its oldest line has waited the batch wait, or
+    /// the held text has waited or grown enough.
     pub(super) fn due(&self) -> bool {
-        self.pending.len() >= self.settings.batch_lines.max(1) as usize
+        self.full
+            || self.said_long_enough()
+            || self.pending.len() >= self.settings.batch_lines.max(1) as usize
             || self
                 .oldest
                 .is_some_and(|since| since.elapsed() >= self.settings.batch_wait.0)
@@ -485,6 +568,10 @@ impl MissionLedger {
     /// Takes out what is to be written: the pending lines and the header as it stands. `None`
     /// when there is nothing new.
     fn take(&mut self) -> Option<Batch> {
+        if self.said_long_enough() {
+            self.release();
+        }
+        self.full = false;
         if self.pending.is_empty() && self.redactions == self.replaced() {
             return None;
         }
@@ -549,6 +636,7 @@ impl MissionLedger {
     /// One write of a ledger no other thread holds.
     #[cfg(test)]
     pub(super) fn write(&mut self, store: &dyn RunLedgerStore, at: f64) {
+        self.release();
         if let Some(batch) = self.take() {
             let written = batch.send(store, at);
             self.settle(batch, written);
@@ -850,16 +938,20 @@ enum Held {
 
 impl Slot {
     /// Writes what is pending when `when` says so, after any write of this ledger under way.
-    fn write(&self, store: &dyn RunLedgerStore, when: impl FnOnce(&MissionLedger) -> bool) {
+    fn write(&self, store: &dyn RunLedgerStore, when: impl FnOnce(&mut MissionLedger) -> bool) {
         let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         self.write_batch(store, when);
     }
 
     /// [`Slot::write`] for a caller that holds `writing`.
-    fn write_batch(&self, store: &dyn RunLedgerStore, when: impl FnOnce(&MissionLedger) -> bool) {
+    fn write_batch(
+        &self,
+        store: &dyn RunLedgerStore,
+        when: impl FnOnce(&mut MissionLedger) -> bool,
+    ) {
         let batch = match self.held.lock() {
             Ok(mut held) => match &mut *held {
-                Held::Open(ledger) if when(ledger) => ledger.take(),
+                Held::Open(ledger) => when(ledger).then(|| ledger.take()).flatten(),
                 _ => None,
             },
             Err(_) => None,
@@ -966,7 +1058,7 @@ impl LedgerBook {
             let due = ledger.due();
             drop(held);
             if due {
-                slot.write(store, MissionLedger::due);
+                slot.write(store, |ledger| ledger.due());
             }
             return;
         }
@@ -1025,14 +1117,39 @@ impl LedgerBook {
     }
 
     /// Writes what is pending of `mission` when its wait is over, or at once with `all`. With
-    /// `all` everything queued before the call is in the Registry, or was refused, on return.
+    /// `all` everything said before the call, but an end that could begin a secret, is in the
+    /// Registry, or was refused, on return.
     pub(super) fn flush(&self, state: &DaemonState, mission: &str, all: bool) {
         self.flush_in(state.intake.as_ref(), mission, all);
     }
 
     fn flush_in(&self, store: &dyn RunLedgerStore, mission: &str, all: bool) {
         if let Some(slot) = self.slot(mission) {
-            slot.write(store, |ledger| all || ledger.due());
+            slot.write(store, |ledger| {
+                if all {
+                    ledger.release();
+                }
+                all || ledger.due()
+            });
+        }
+    }
+
+    /// Writes all that every ledger holds: the Station stops.
+    pub(super) fn write_all(&self, state: &DaemonState) {
+        self.write_all_in(state.intake.as_ref());
+    }
+
+    fn write_all_in(&self, store: &dyn RunLedgerStore) {
+        let slots: Vec<Arc<Slot>> = self
+            .missions
+            .lock()
+            .map(|missions| missions.values().cloned().collect())
+            .unwrap_or_default();
+        for slot in slots {
+            slot.write(store, |ledger| {
+                ledger.write_said();
+                true
+            });
         }
     }
 
@@ -1050,7 +1167,7 @@ impl LedgerBook {
             && let Held::Open(ledger) = &mut *held
         {
             ledger.ended = true;
-            ledger.write_split();
+            ledger.write_said();
         }
         slot.write_batch(store, |_| true);
         // It stays when it holds lines still: ones the Registry refused, or a later Run's.
@@ -1068,7 +1185,9 @@ impl LedgerBook {
             return;
         };
         let done = match &*held {
-            Held::Open(ledger) => ledger.ended && ledger.pending.is_empty(),
+            Held::Open(ledger) => {
+                ledger.ended && ledger.pending.is_empty() && ledger.said.is_none()
+            }
             Held::Unopened | Held::Gone => true,
         };
         if done {
@@ -1094,6 +1213,14 @@ mod tests {
         LedgerSettings {
             batch_lines,
             ..LedgerSettings::default()
+        }
+    }
+
+    /// Settings under which each piece is a line of its own.
+    fn unjoined(batch_lines: u32) -> LedgerSettings {
+        LedgerSettings {
+            join_bytes: Limit::at(0),
+            ..settings(batch_lines)
         }
     }
 
@@ -1537,7 +1664,7 @@ mod tests {
     fn a_station_killed_mid_turn_leaves_the_ledger_up_to_its_last_batch() {
         let directory = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(directory.path());
-        let mut ledger = opened(&registry, &[], &settings(3));
+        let mut ledger = opened(&registry, &[], &unjoined(3));
         ledger.prompt(Some("run-1"), "go", 1.0);
         for index in 0..5 {
             ledger.event(Some("run-1"), &text(&format!("part {index}")), 2.0);
@@ -1557,7 +1684,7 @@ mod tests {
             "the turn was cut short, not ended"
         );
         // A new Station continues the ledger, its turn still open.
-        let mut next = opened(&registry, &[], &settings(3));
+        let mut next = opened(&registry, &[], &unjoined(3));
         next.event(Some("run-2"), &done(), 4.0);
         next.write(&registry, 4.0);
         let document = stored(&registry);
@@ -2147,7 +2274,7 @@ mod tests {
     {
         let root = tempfile::tempdir().unwrap();
         let (store, _begun) = SlowStore::new(root.path(), "none");
-        let mut few = settings(100);
+        let mut few = unjoined(100);
         few.held_lines = Limit::at(3);
         let mut ledger = opened(&store.held, &[], &few);
         ledger.prompt(None, "go", 1.0);
@@ -2185,7 +2312,7 @@ mod tests {
     fn a_ledger_whose_writes_are_taken_loses_no_line_whatever_the_number_held() {
         let root = tempfile::tempdir().unwrap();
         let (store, _begun) = SlowStore::new(root.path(), "none");
-        let mut one = settings(100);
+        let mut one = unjoined(100);
         one.held_lines = Limit::at(1);
         let mut ledger = opened(&store.held, &[], &one);
         ledger.prompt(None, "go", 1.0);
@@ -2199,5 +2326,302 @@ mod tests {
             lines.iter().all(|line| !line.contains("left out")),
             "{lines:?}"
         );
+    }
+
+    /// Settings under which the held text waits until something else writes it.
+    fn held_long() -> LedgerSettings {
+        LedgerSettings {
+            join_wait: crate::bounds::Seconds(Duration::from_secs(600)),
+            batch_wait: crate::bounds::Seconds(Duration::from_secs(600)),
+            ..settings(1_000)
+        }
+    }
+
+    /// The words of each of the agent's lines, in order, and `<tool>` for a call.
+    fn said_lines(lines: &[String]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|line| told(line))
+            .filter(|words| !words.is_empty())
+            .collect()
+    }
+
+    fn lines_of(registry: &FileRegistry) -> Vec<String> {
+        registry
+            .run_ledger(MISSION)
+            .unwrap()
+            .map_or_else(Vec::new, |held| held.lines)
+    }
+
+    #[test]
+    fn pieces_are_one_line_until_something_else_of_the_run_writes_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        let mut ledger = opened(&registry, &[], &held_long());
+        ledger.prompt(Some("run-1"), "go", 1.0);
+        let breaks = [
+            tool("Read"),
+            AgentEvent::new("permission", Some("may I".to_owned())),
+            AgentEvent::new("own_turn", None),
+            done(),
+        ];
+        for (index, event) in breaks.iter().enumerate() {
+            ledger.event(Some("run-1"), &text("pie"), 2.0 + index as f64);
+            // What only counts or says it is busy ends no line.
+            for quiet in ["usage", "model-usage", "working"] {
+                ledger.event(Some("run-1"), &AgentEvent::new(quiet, None), 2.0);
+            }
+            ledger.event(Some("run-1"), &text("ces"), 9.0);
+            assert!(!ledger.due(), "held, and nothing due");
+            ledger.event(Some("run-1"), event, 9.0);
+            assert!(ledger.said.is_none(), "{}", event.kind);
+        }
+        ledger.event(Some("run-1"), &text("of one "), 9.0);
+        ledger.event(Some("run-2"), &text("of another"), 9.0);
+        ledger.prompt(Some("run-2"), "next", 10.0);
+        ledger.write(&registry, 11.0);
+        let lines = lines_of(&registry);
+        assert_eq!(
+            said_lines(&lines),
+            [
+                "pieces",
+                "<tool>",
+                "pieces",
+                "pieces",
+                "pieces",
+                "of one ",
+                "of another"
+            ],
+            "{lines:?}"
+        );
+        let document = stored(&registry);
+        assert_eq!(
+            document.lines[1].at.as_deref(),
+            Some(stamp(2.0).as_str()),
+            "a line's time is its first piece's"
+        );
+        assert_eq!(
+            document.lines[1]
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.get(RUN_META)),
+            Some(&json!("run-1"))
+        );
+    }
+
+    #[test]
+    fn held_pieces_are_written_when_they_waited_or_grew_enough() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        let mut waited = held_long();
+        waited.join_wait = crate::bounds::Seconds(Duration::from_millis(500));
+        let mut ledger = opened(&registry, &[], &waited);
+        ledger.event(None, &text("slow "), 1.0);
+        ledger.event(None, &text("stream"), 1.0);
+        assert!(!ledger.due());
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(ledger.due());
+        let batch = ledger.take().expect("the held text is written");
+        assert_eq!(said_lines(&batch.lines), ["slow stream"]);
+        ledger.settle(batch, Ok(()));
+        assert!(!ledger.due() && ledger.take().is_none());
+
+        let mut grown = held_long();
+        grown.join_bytes = Limit::at(8);
+        let mut ledger = opened(&registry, &[], &grown);
+        ledger.event(None, &text("four"), 1.0);
+        assert!(!ledger.due());
+        ledger.event(None, &text("more"), 1.0);
+        assert!(ledger.due(), "written at once");
+        ledger.event(None, &text("x"), 1.0);
+        let batch = ledger.take().expect("the full line is written");
+        assert_eq!(said_lines(&batch.lines), ["fourmore"]);
+        assert!(!ledger.due(), "the next line waits its own turn");
+    }
+
+    #[test]
+    fn a_joined_line_never_passes_the_bound_of_a_line() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        let mut ledger = MissionLedger::open(
+            &registry,
+            MISSION,
+            "G",
+            Vec::new(),
+            &held_long(),
+            Limit::at(400),
+        );
+        // Escaped, each of these takes two bytes.
+        for _ in 0..300 {
+            ledger.event(None, &text("\n\n"), 1.0);
+        }
+        ledger.event(None, &done(), 1.0);
+        ledger.write(&registry, 2.0);
+        let lines = lines_of(&registry);
+        assert!(lines.iter().all(|line| line.len() <= 400), "{lines:?}");
+        assert_eq!(told(&lines.join("\n")), "\n".repeat(600));
+    }
+
+    #[test]
+    fn a_secret_in_pieces_is_redacted_in_the_joined_line_and_across_a_write() {
+        let secret = "tok-0123456789abcdef";
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        let mut ledger = opened(&registry, &[secret], &held_long());
+        for piece in ["a ", "tok-", "0123", "4567", "89ab", "cdef", " b tok-01"] {
+            ledger.event(None, &text(piece), 1.0);
+        }
+        // Written while the answer goes on: the end that could begin the secret stays.
+        ledger.write(&registry, 2.0);
+        assert_eq!(said_lines(&lines_of(&registry)), ["a [redacted] b "]);
+        for piece in ["23456789abc", "def c"] {
+            ledger.event(None, &text(piece), 3.0);
+        }
+        ledger.event(None, &tool("Read"), 3.0);
+        ledger.write(&registry, 4.0);
+        let lines = lines_of(&registry);
+        assert_eq!(
+            said_lines(&lines),
+            ["a [redacted] b ", "[redacted] c", "<tool>"],
+            "{lines:?}"
+        );
+        assert_eq!(
+            stored(&registry).header.redacted.map(|mark| mark.replaced),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn a_crash_loses_what_is_held_and_nothing_written_before_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        let mut ledger = opened(&registry, &[], &held_long());
+        ledger.prompt(Some("run-1"), "go", 1.0);
+        ledger.event(Some("run-1"), &text("written"), 2.0);
+        ledger.write(&registry, 2.0);
+        ledger.event(Some("run-1"), &text("held"), 3.0);
+        drop(ledger);
+        assert_eq!(said_lines(&lines_of(&registry)), ["written"]);
+    }
+
+    #[test]
+    fn a_stop_writes_what_every_ledger_holds() {
+        let root = tempfile::tempdir().unwrap();
+        let state = batching_state(root.path(), 100);
+        let (store, _begun) = SlowStore::new(root.path(), "none");
+        let runs = [standing("charge-a"), standing("charge-b")];
+        for run in &runs {
+            let owner = Owner::Standing(run);
+            state
+                .ledgers
+                .record(&state, store.as_ref(), &run.ledger, owner, |ledger| {
+                    ledger.event(None, &text("half a sentence"), 1.0);
+                });
+        }
+        state.ledgers.write_all_in(store.as_ref());
+        for run in &runs {
+            assert_eq!(said_lines(&store.lines(&run.ledger)), ["half a sentence"]);
+        }
+    }
+
+    #[test]
+    fn a_page_of_a_conversation_and_its_line_numbers_hold_with_joined_pieces() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        let mut ledger = opened(&registry, &[], &held_long());
+        for question in ["one", "two"] {
+            ledger.prompt_of(None, Some("ana"), question, 1.0);
+            for piece in ["ans", "wer ", question] {
+                ledger.event(None, &text(piece), 2.0);
+            }
+            ledger.event(None, &done(), 3.0);
+        }
+        ledger.write(&registry, 4.0);
+        let held = registry.run_ledger(MISSION).unwrap().unwrap();
+        let newest = held.conversation("ana", None, Limit::at(1)).unwrap();
+        assert_eq!((newest.before, newest.frames[0].seq), (Some(4), 4));
+        let older = held
+            .conversation("ana", newest.before, Limit::at(1))
+            .unwrap();
+        assert_eq!(older.frames[0].seq, 1);
+        assert!(
+            older
+                .frames
+                .iter()
+                .any(|frame| format!("{frame:?}").contains("answer one")),
+            "{:?}",
+            older.frames
+        );
+    }
+
+    /// A Registry that counts the ledger writes it takes.
+    struct Counted {
+        held: FileRegistry,
+        writes: AtomicUsize,
+    }
+
+    impl RunLedgerStore for Counted {
+        fn append_run_ledger(&self, write: &LedgerWrite<'_>) -> std::io::Result<()> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            self.held.append_run_ledger(write)
+        }
+
+        fn run_ledger(
+            &self,
+            mission: &str,
+        ) -> std::io::Result<Option<crate::directorates::registry::ledgers::RunLedger>> {
+            self.held.run_ledger(mission)
+        }
+    }
+
+    /// An answer of 5,000 letters in pieces of 4, at once and at 100 pieces a second, under
+    /// each piece a line and under the defaults. `--nocapture` prints the counts.
+    #[test]
+    fn an_answer_of_small_pieces_is_few_rows_and_writes() {
+        let measured = |settings: &LedgerSettings, every: Duration| {
+            let root = tempfile::tempdir().unwrap();
+            let state = state_with(root.path(), |limits| limits.ledger = settings.clone());
+            let store = Counted {
+                held: FileRegistry::open(root.path().join("counted")),
+                writes: AtomicUsize::new(0),
+            };
+            let run = standing("charge-a");
+            let record = |event: &AgentEvent| {
+                let owner = Owner::Standing(&run);
+                state
+                    .ledgers
+                    .record(&state, &store, &run.ledger, owner, |ledger| {
+                        ledger.event(None, event, unix_now());
+                    });
+            };
+            let began = Instant::now();
+            for _ in 0..1_250 {
+                record(&text("word"));
+                if !every.is_zero() {
+                    std::thread::sleep(every);
+                }
+            }
+            record(&done());
+            state.ledgers.close_in(&store, &run.ledger);
+            let held = store.held.run_ledger(&run.ledger).unwrap().unwrap();
+            assert_eq!(told(&held.text()).len(), 5_000);
+            let writes = store.writes.load(Ordering::SeqCst);
+            (held.lines.len(), writes, began.elapsed())
+        };
+        let each = LedgerSettings {
+            join_bytes: Limit::at(0),
+            ..LedgerSettings::default()
+        };
+        let joined = LedgerSettings::default();
+        for (pace, every) in [("at once", 0), ("100 pieces a second", 10)] {
+            let every = Duration::from_millis(every);
+            let before = measured(&each, every);
+            let after = measured(&joined, every);
+            println!("{pace}: rows, writes and time {before:?} -> {after:?}");
+            assert_eq!(before.0, 1_250);
+            // A line and a write for each wait that passed, and the last.
+            let most = after.2.as_secs() as usize + 2;
+            assert!(after.0 <= most && after.1 <= most, "{before:?} {after:?}");
+        }
     }
 }

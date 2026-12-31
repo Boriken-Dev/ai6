@@ -991,7 +991,12 @@ fn read_turn(
                 }
                 event
             }
-            Ok(None) => continue,
+            Ok(None) => {
+                if let Some(standing) = &standing {
+                    state.ledgers.flush(state, &standing.ledger, false);
+                }
+                continue;
+            }
             Err(error) => {
                 read.ended = format!("failed: {error}");
                 read.lost = true;
