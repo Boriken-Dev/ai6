@@ -746,13 +746,13 @@ impl Desk {
             return Ok((agent, None, true));
         }
         let harness = self.harness.clone();
+        let routed = agent.clone();
         let refuses = move |route: &crate::directorates::m::roster::AgentRoute| {
             let named = route.reference();
             if let Some((_, reason)) = failed.iter().find(|(tried, _)| *tried == named) {
                 return Some(reason.clone());
             }
-            (!harness.available(&route.handler))
-                .then(|| format!("this Station has no {:?} handler", route.handler))
+            harness.refuses(&routed, route)
         };
         let private = routes::conversation_privacy(state);
         let place = routes::Place {

@@ -716,19 +716,10 @@ fn handlers_lacking(state: &DaemonState, charge: &Charge) -> Option<Vec<String>>
     else {
         return Some(Vec::new());
     };
-    let available = super::available_handlers(state);
-    let usable = |handler: &str| available.iter().any(|id| id == handler);
-    let needed: Vec<String> = if agent.is_routed() {
-        agent
-            .routes
-            .iter()
-            .map(|route| route.handler.clone())
-            .collect()
-    } else {
-        agent.handler.iter().cloned().collect()
-    };
-    (!needed.iter().any(|handler| usable(handler))).then(|| {
-        let mut lacks = needed;
+    let routes = agent.route_list();
+    let starts = |route| super::cannot_start_here(state, &agent, route).is_none();
+    (!routes.iter().any(starts)).then(|| {
+        let mut lacks: Vec<String> = routes.into_iter().map(|route| route.handler).collect();
         lacks.sort();
         lacks.dedup();
         lacks
@@ -760,7 +751,7 @@ fn cover(state: &DaemonState, scope: &ChargeScope, charge: Option<Charge>) -> Ch
             format!("its Agent {agent} is not on the roster")
         } else {
             format!(
-                "its Agent {agent} needs a handler this Station lacks: {}",
+                "its Agent {agent} needs a handler this Station lacks or has no program for: {}",
                 lacks.join(", ")
             )
         };

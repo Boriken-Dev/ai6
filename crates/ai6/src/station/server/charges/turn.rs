@@ -482,12 +482,10 @@ fn open(
         .roster
         .agent(operation, &named)
         .map_err(|error| error.to_string())?;
-    let available = super::super::available_handlers(state);
     let mut on = None;
     if agent.is_routed() {
         let refuses = |route: &crate::directorates::m::roster::AgentRoute| {
-            (!available.contains(&route.handler))
-                .then(|| format!("this Station has no {:?} handler", route.handler))
+            super::super::cannot_start_here(state, &agent, route)
         };
         let place = routes::Place {
             refuses: &refuses,
@@ -1122,11 +1120,10 @@ fn route_check(
         .rev()
         .find(|entry| entry.kind == "turn" || entry.kind == "turn-refused")
         .is_some_and(|entry| entry.kind == "turn" && saturated(&entry.text));
-    let available = super::super::available_handlers(state);
     let held = kept.route.clone();
     let refuses = |route: &crate::directorates::m::roster::AgentRoute| {
-        if !available.contains(&route.handler) {
-            return Some(format!("this Station has no {:?} handler", route.handler));
+        if let Some(why) = super::super::cannot_start_here(state, &agent, route) {
+            return Some(why);
         }
         (worn && Some(route.reference()) == held)
             .then(|| "its last turn ended on a limit or an overloaded service".to_owned())

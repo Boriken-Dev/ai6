@@ -1,6 +1,8 @@
 //! Where a Mission may run: capacity, placement requests, the brief's assignment and the agent it resolves to.
 
 use super::*;
+use crate::directorates::m::roster::{Agent, AgentRoute};
+use crate::directorates::section_00::programs::HarnessSearch;
 
 /// Whether the Operation's and the Agent's `max_concurrent` leave room for one more Mission,
 /// counting this Station's active Missions and every Station's leases. The capacity of the
@@ -527,6 +529,27 @@ pub(super) fn available_handlers(state: &DaemonState) -> Vec<String> {
         .filter(|provider| provider.unavailable.is_none())
         .map(|provider| provider.id)
         .collect()
+}
+
+/// Why `agent` on `route` cannot start on this Station's own host, where a charge and a
+/// conversation run: it has no such handler, or not the program the handler starts. `None` when it
+/// can, or when the handler names no program to look for.
+pub(super) fn cannot_start_here(
+    state: &DaemonState,
+    agent: &Agent,
+    route: &AgentRoute,
+) -> Option<String> {
+    if !available_handlers(state).contains(&route.handler) {
+        return Some(format!("this Station has no {:?} handler", route.handler));
+    }
+    let program = state
+        .plugins
+        .handler_from_settings(&route.handler, &route.handler_settings)
+        .ok()?
+        .program()
+        .ok()??;
+    let environment = agent.on_route(route).env;
+    HarnessSearch::own().missing(&agent.id, &program, &environment)
 }
 
 /// The part of a Run's start-up context that holds for its whole life: the Agent's own

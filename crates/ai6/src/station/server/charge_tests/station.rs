@@ -1161,7 +1161,10 @@ async fn a_charge_with_no_timer_is_claimed_and_woken_only_by_a_control_and_a_stu
 const BARE_AGENTS: &str = "[agent.007]\nhandler = \"mock-agent\"\n\
      [agent.chief]\nhandler = \"mock-charge\"\nclearance = \"00\"\n\
      [agent.chief.env]\nMOCK_CHARGE = \"1\"\n\
-     [agent.ghost]\nhandler = \"no-such-handler\"\nclearance = \"00\"\n";
+     [agent.ghost]\nhandler = \"no-such-handler\"\nclearance = \"00\"\n\
+     [agent.bare]\nclearance = \"00\"\n[[agent.bare.route]]\nhandler = \"mock-program\"\n\
+     [agent.bare.route.handler_settings]\nprogram = \"ai6-no-such-program\"\n\
+     [[agent.bare.route]]\nhandler = \"mock-charge\"\n[agent.bare.env]\nMOCK_CHARGE = \"1\"\n";
 
 /// A Station `test` that is the Headquarters, with `charges` as its `charges.toml` when given and
 /// one Mission already queued on it.
@@ -1246,6 +1249,29 @@ async fn a_station_without_a_charge_reports_charge_missing_and_claims_no_new_mis
         state.charges.coverage(),
         "the check-in carries the coverage"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_takes_the_route_whose_program_this_station_has() {
+    let root = tempfile::tempdir().unwrap();
+    let (state, _) = bare_station(
+        root.path(),
+        Some("[charge.\"station:test\"]\nagent = \"bare\"\nwake_every = \"none\"\n"),
+    );
+    let agent = state.roster.agent(None, "bare").unwrap();
+    let routes = agent.route_list();
+    let why = crate::station::server::cannot_start_here(&state, &agent, &routes[0]).unwrap();
+    assert!(why.contains("ai6-no-such-program"), "{why}");
+    assert_eq!(
+        crate::station::server::cannot_start_here(&state, &agent, &routes[1]),
+        None
+    );
+    tend_until(&state, "the charge runs on its second route", || {
+        state.charges.is_live("station:test")
+    })
+    .await;
+    assert_eq!(gap_kinds(&state), []);
+    charges::close_all(&state).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

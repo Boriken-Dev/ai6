@@ -413,11 +413,7 @@ pub(super) fn out_until(
     agent: &Agent,
     loadouts: &[String],
 ) -> Option<OutUntil> {
-    let available = super::available_handlers(state);
-    let refuses = |route: &AgentRoute| {
-        (!available.contains(&route.handler))
-            .then(|| format!("this Station has no {:?} handler", route.handler))
-    };
+    let refuses = |route: &AgentRoute| super::cannot_start_here(state, agent, route);
     let place = Place {
         refuses: &refuses,
         clearance: None,

@@ -1,6 +1,7 @@
 //! The Station's harness: how a run's handler is started, resumed and given its scripts, tools and skills.
 
 use super::*;
+use crate::directorates::m::roster::AgentRoute;
 
 /// A running harness: its Run, flags, token expiry, what it started under
 /// ([`Desk::started_under`]), and its workspace.
@@ -13,6 +14,11 @@ pub(super) type HandlerSettings = crate::provider_settings::ChosenSettings;
 pub(in super::super) trait Harness: Send + Sync {
     /// Whether `handler` can be started here.
     fn available(&self, handler: &str) -> bool;
+    /// Why `agent` cannot be started here on `route`, if it cannot.
+    fn refuses(&self, _agent: &Agent, route: &AgentRoute) -> Option<String> {
+        (!self.available(&route.handler))
+            .then(|| format!("this Station has no {:?} handler", route.handler))
+    }
     /// Starts a harness with `handler` and its `settings`.
     fn start(
         &self,
@@ -119,6 +125,10 @@ impl Harness for StationHarness {
         super::super::available_handlers(&self.0)
             .iter()
             .any(|id| id == handler)
+    }
+
+    fn refuses(&self, agent: &Agent, route: &AgentRoute) -> Option<String> {
+        super::super::cannot_start_here(&self.0, agent, route)
     }
 
     fn start(

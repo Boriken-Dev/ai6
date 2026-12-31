@@ -30,7 +30,7 @@ pub(in crate::station::server) fn gap(state: &DaemonState, operation: &str) -> O
                 format!("the Agent of `{scope}` is not on the roster")
             } else {
                 format!(
-                    "the Agent of `{scope}` needs a handler this Station lacks: {}",
+                    "the Agent of `{scope}` needs a handler this Station lacks or has no program for: {}",
                     lacks.join(", ")
                 )
             }
