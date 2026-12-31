@@ -15,6 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::wire::OpaqueJson;
+use serde::de::IntoDeserializer as _;
 use serde::{Deserialize, Serialize};
 
 /// Which Run a person attaches to.
@@ -140,7 +141,9 @@ macro_rules! hub_events {
 
             fn from_wire(kind: String, data: OpaqueJson) -> Self {
                 match ai6_diptel::from_word::<HubEventKind>(&kind) {
-                    $(Some(HubEventKind::$variant) => if let Ok(payload) = data.clone().decode() {
+                    $(Some(HubEventKind::$variant) => if let Ok(payload) =
+                        $payload::deserialize(data.as_deserializer().into_deserializer())
+                    {
                         return Self::$variant(payload);
                     },)*
                     Some(HubEventKind::Extension(kind)) => return Self::Extension { kind, data },
