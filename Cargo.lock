@@ -602,6 +602,7 @@ dependencies = [
  "reqwest 0.13.5",
  "ring",
  "rpassword",
+ "rustix",
  "rustls",
  "rustls-native-certs",
  "serde",

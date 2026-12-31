@@ -1180,6 +1180,22 @@ pools you may add to.
   which account; a refused record refuses the start. What you type and what the login holds are in no log, record,
   answer or error.
 
+From a terminal it is `ai6ctl pools login`, with the same steps, rights and defaults:
+
+```bash
+ai6ctl pools login                                  # the services, and why one cannot be used now
+ai6ctl pools login "Claude Code"                    # shows the page to open and asks for the code
+ai6ctl pools login codex --pool team --account work --station host-a --operation G
+ai6ctl pools login codex --again --pool team --account work
+```
+
+What you type for a secret is not shown. Ctrl+C cancels the sign-in at its Station. Without a terminal the command names what
+it would have asked and cancels; `--input NAME=VALUE` answers what is no secret, and `--secret-stdin` takes each secret from a
+line of standard input. `--json` prints each step as a line of JSON and asks nothing. `--open` also opens the page in this
+machine's browser.
+
+`ai6ctl pools rename`, `move` and `remove` are what the menus of the Accounts page do with a pool and its accounts.
+
 Clients read `GET /v1/user/sign-in/services` and hold `GET /v1/socket/sign-in`
 ([messages](https://github.com/Boriken-Dev/ai6/blob/main/crates/universal-exports/AGENTS.md)).
 

@@ -37,6 +37,8 @@ use crate::controls::tests::{
 };
 use crate::station_link_tests::{connect, identity, offer};
 
+mod command_line;
+
 const WAIT: Duration = Duration::from_secs(20);
 const PAGE: &str = "https://auth.example/device?user=0451";
 const CODE: &str = "ABCD-0451";
@@ -51,7 +53,7 @@ const ROLES: &str = r#"
     actions = ["station.read"]
 
     [role.keeper]
-    actions = ["pool.manage", "pool.read", "station.read", "config.manage"]
+    actions = ["pool.manage", "pool.read", "station.read", "config.read", "config.manage"]
 
     [[rule]]
     subject = "person:operator-007"
@@ -293,7 +295,12 @@ struct Station {
     link: tokio::task::JoinHandle<Option<()>>,
 }
 
-fn sign_in(stream: &dyn LinkStream, orders: &Sender<SignInOrder>, words: &Sender<SignInWord>) {
+fn sign_in(
+    stream: &dyn LinkStream,
+    asks: &Value,
+    orders: &Sender<SignInOrder>,
+    words: &Sender<SignInWord>,
+) {
     let Some(order) = stream
         .receive(Some(WAIT))
         .ok()
@@ -320,7 +327,7 @@ fn sign_in(stream: &dyn LinkStream, orders: &Sender<SignInOrder>, words: &Sender
         form: Some(SignInForm {
             number: 1,
             title: "Paste the code".to_owned(),
-            schema: Value::from(Map::new()),
+            schema: asks.clone(),
         }),
         stage: SignInStage::Running,
     };
@@ -344,6 +351,11 @@ fn sign_in(stream: &dyn LinkStream, orders: &Sender<SignInOrder>, words: &Sender
 }
 
 async fn station(base: &str, name: &'static str) -> Station {
+    station_asking(base, name, Value::from(Map::new())).await
+}
+
+/// As [`station`], with a form that asks what the schema `asks` says.
+async fn station_asking(base: &str, name: &'static str, asks: Value) -> Station {
     let key = identity();
     let offer = offer(base, name, &key).await;
     let (order_tell, orders) = mpsc::channel();
@@ -374,7 +386,7 @@ async fn station(base: &str, name: &'static str) -> Station {
                 )
                 .with(
                     SIGN_IN,
-                    Box::new(move |stream, _| sign_in(stream, &order_tell, &word_tell)),
+                    Box::new(move |stream, _| sign_in(stream, &asks, &order_tell, &word_tell)),
                 );
             let store = Grants(offer.peer.clone());
             let host = Host {

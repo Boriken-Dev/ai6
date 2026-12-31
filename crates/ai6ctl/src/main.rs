@@ -18,6 +18,8 @@ mod liaison;
 mod login;
 mod negotiate;
 mod policy;
+mod pool_login;
+mod pool_records;
 mod purge;
 mod quartermaster;
 mod reports;
@@ -557,11 +559,13 @@ enum Command {
         command: liaison::LiaisonCommand,
     },
     /// List the pool accounts an Operation may draw from: Runs using each, quota used,
-    /// until when it is limited and tokens today (needs pool.read on the Operation).
+    /// until when it is limited and tokens today (needs pool.read on the Operation); and add,
+    /// sign in again, rename, move or remove accounts.
     Pools {
-        /// AI6 Operation ID.
+        /// AI6 Operation ID. `login` takes several: the Operations a new pool is open to, or
+        /// `*` for every one (default: those whose pools you manage).
         #[arg(long, global = true)]
-        operation: Option<String>,
+        operation: Vec<String>,
         /// Show, or with `clear-limit` lift the limit of, the accounts no Operation draws from:
         /// the ones Moneypenny's routes use (needs config.read, or config.manage to lift, on
         /// config:assistant).
@@ -637,6 +641,44 @@ enum AgentCommand {
 /// Changes to a pool account.
 #[derive(Debug, Subcommand)]
 enum PoolCommand {
+    /// Add an account to a pool, or sign one in again (--again), as Outer Office's Add account
+    /// does: a Station runs the sign-in and seals the login. Without SERVICE, lists the services.
+    /// Needs pool.manage on every Operation the pool is open to; a key also takes the right to
+    /// store secrets.
+    Login(pool_login::Login),
+    /// Give a pool another name, or with ACCOUNT one of its accounts. The login, limit and every
+    /// record that names it follow (needs config.manage on config:pool; refused while a Run holds
+    /// the login).
+    Rename {
+        /// The pool ID.
+        pool: String,
+        /// The account's name in the pool; without it the pool is renamed.
+        account: Option<String>,
+        /// The new name.
+        #[arg(long, value_name = "NAME")]
+        to: String,
+    },
+    /// Move an account, with its login, to another pool of the same service (needs config.manage
+    /// on config:pool; refused while a Run holds the login).
+    Move {
+        /// The pool ID.
+        pool: String,
+        /// The account's name in the pool.
+        account: String,
+        /// The pool it goes to.
+        to_pool: String,
+    },
+    /// Remove a pool with the logins it keeps, or with ACCOUNT one account and its login; a pool's
+    /// last account takes the pool with it. A key kept as a secret stays among the secrets. Needs
+    /// config.manage on config:pool, and to forget one account's login pool.manage on an
+    /// Operation that lists it. To sign out at the provider as well, use `remove-login --sign-out`
+    /// and let a Station act on it first.
+    Remove {
+        /// The pool ID.
+        pool: String,
+        /// The account's name in the pool; without it the pool is removed.
+        account: Option<String>,
+    },
     /// Read an account's usage from its provider now, and print the account as the board shows
     /// it (needs pool.read on the Operation). A reading made a moment ago is reused, so asking
     /// often reaches the provider once; a provider that reports usage only during a turn is
@@ -2214,9 +2256,17 @@ async fn run() -> Result<(), String> {
     let mut ticket = negotiate::system_ticket(&server, spn.as_deref())?;
     let signed_in = negotiate::sign_in(&client, &server, &mut ticket).await?;
     let signed_in = SIGNED_IN.get_or_init(|| signed_in);
+    // A sign-in hears Ctrl-C itself: it has to be cancelled at its Station first.
+    let hears_it = matches!(
+        cli.command,
+        Command::Pools {
+            command: Some(PoolCommand::Login(_)),
+            ..
+        }
+    );
     let command = Box::pin(execute(cli.command, cli.config, client, server, tls));
     let interrupted = async {
-        if tokio::signal::ctrl_c().await.is_err() {
+        if hears_it || tokio::signal::ctrl_c().await.is_err() {
             std::future::pending::<()>().await;
         }
     };
@@ -3586,6 +3636,71 @@ async fn execute(
             command,
         } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            let gateway = pool_login::Gateway {
+                client: &client,
+                server: &server,
+                tls: tls.clone(),
+                token: &token,
+                connect_wait: REQUEST_LIMIT
+                    .get()
+                    .filter(|(seconds, _)| *seconds > 0.0)
+                    .map(|(seconds, _)| {
+                        Duration::try_from_secs_f64(*seconds).unwrap_or(Duration::MAX)
+                    }),
+            };
+            if assistant
+                && matches!(
+                    command,
+                    Some(
+                        PoolCommand::Login(_)
+                            | PoolCommand::Rename { .. }
+                            | PoolCommand::Move { .. }
+                            | PoolCommand::Remove { .. }
+                    )
+                )
+            {
+                return Err("--assistant lists accounts and clears limits".into());
+            }
+            let command = match command {
+                Some(PoolCommand::Login(login)) => {
+                    let ended = Box::pin(pool_login::run(gateway, login, operation)).await?;
+                    if ended == pool_login::Ended::Interrupted {
+                        end_sign_in().await;
+                        std::process::exit(INTERRUPTED);
+                    }
+                    return Ok(());
+                }
+                Some(PoolCommand::Rename { pool, account, to }) => {
+                    return pool_records::rename(
+                        &client,
+                        &server,
+                        &token,
+                        &pool,
+                        account.as_deref(),
+                        &to,
+                    )
+                    .await;
+                }
+                Some(PoolCommand::Move {
+                    pool,
+                    account,
+                    to_pool,
+                }) => {
+                    return pool_records::move_account(
+                        &client, &server, &token, &pool, &account, &to_pool,
+                    )
+                    .await;
+                }
+                Some(PoolCommand::Remove { pool, account }) => {
+                    return pool_records::remove(&gateway, &pool, account.as_deref(), operation)
+                        .await;
+                }
+                command => command,
+            };
+            if operation.len() > 1 {
+                return Err("pass one --operation".into());
+            }
+            let operation = operation.into_iter().next();
             if assistant {
                 let mut url = server.clone();
                 let segments: Vec<String> = match &command {
@@ -3738,6 +3853,13 @@ async fn execute(
                     )
                     .await?;
                 }
+                // Answered above, before an Operation is asked for.
+                Some(
+                    PoolCommand::Login(_)
+                    | PoolCommand::Rename { .. }
+                    | PoolCommand::Move { .. }
+                    | PoolCommand::Remove { .. },
+                ) => {}
             }
         }
         Command::GreenInk { command } => {

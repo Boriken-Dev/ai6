@@ -80,6 +80,10 @@ ai6ctl held-briefs release source_jira--OPS-12 --operation G
 | `pools usage <POOL> <ACCOUNT> --operation <ID>` | Reads an account's usage from its provider now (`pool.read`; a reading made a moment ago is reused) |
 | `pools --assistant` | The accounts no Operation draws from, which Moneypenny's routes use, while limited or holding a quota window (`config.read` on `config:assistant`) |
 | `pools clear-limit <POOL> <ACCOUNT> --assistant` | Lifts the limit of one of those accounts (`config.manage` on `config:assistant`, audited) |
+| `pools login [SERVICE] [--method ID] [--pool ID] [--account NAME] [--station ID] [--operation ID] [--again]` | Lists the services, or adds an account by signing in to one on a Station (`pool.manage`; a key also takes the right to store secrets); `--json`, `--input NAME=VALUE` and `--secret-stdin` for a program |
+| `pools rename <POOL> [ACCOUNT] --to <NAME>` | Renames a pool or one of its accounts, with every record that names it (`config.manage` on `config:pool`) |
+| `pools move <POOL> <ACCOUNT> <TO_POOL>` | Moves an account with its login to another pool of the same service (`config.manage` on `config:pool`) |
+| `pools remove <POOL> [ACCOUNT]` | Removes a pool with its logins, or one account and its login (`config.manage` on `config:pool`, and `pool.manage` to forget a login) |
 | `pools clear-limit <POOL> <ACCOUNT> --operation <ID>` | Lifts an account's provider limit (`pool.manage`, audited) |
 | `pools add-station <POOL> <ACCOUNT> <STATION> --operation <ID>` | Lets one more Station hold the account's sealed login; a Station holding it makes the change at its next check-in (`pool.manage`, audited) |
 | `pools remove-station <POOL> <ACCOUNT> <STATION> --operation <ID>` | Stops sealing the login to a Station, dropping its copy (`pool.manage`, audited) |

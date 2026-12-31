@@ -32,7 +32,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy -p ai6 --no-default-features -- -D warnings
 cargo check -p ai6 --features postgres --lib
 cargo check -p ai6 --features sqlite --lib
-cargo build -p ai6 -p ai6-agent-acp -p ai6-terminal-pipe -p ai6-safehouse-git --features ai6/cli
+cargo build -p ai6 -p ai6-agent-acp -p ai6-terminal-pipe -p ai6-safehouse-git -p ai6ctl --features ai6/cli
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 pwsh -File tools/public-api.ps1 -Mode check

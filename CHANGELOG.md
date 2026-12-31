@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **An answer is one line of the Run ledger, not one for each piece it streamed in.** The Station joins a Run's pieces for up to `[ledger] join_wait` (2 seconds) or `join_bytes` (16 KiB); a tool call, a permission, the end of a turn or Run and a Station's stop write them first. People attached to the Run get each piece as before. Rows already stored stay as they are.
 
+- **An account is added from the command line:** `ai6ctl pools login SERVICE` goes through the steps of Outer Office's **Add account**, for a person at a terminal or a program (`--json`). `ai6ctl pools rename`, `move` and `remove` change a pool and its accounts.
 - **The Account Pools page is Accounts,** with the tabs Logins, Pools, Usage and Configuration. Each login and each pool has its own menu to add, edit, rename, move and remove it.
 - **A pool or an account takes a new name, or moves to another pool,** with its sealed login, limit, standing, Runs and every record that names it, and no new sign-in. `POST /v1/user/pools/{pool}/rename` and `POST /v1/user/pools/{pool}/{account}/rename`, with `config.manage` on `config:pool`. Refused while a Run holds the login.
 - **A pool with named Operations can also serve M and the Stations' own charges:** `outside_operations = true`.

@@ -4,9 +4,9 @@
 use std::path::{Path, PathBuf};
 
 /// Builds all of it in one set of features: the `ai6` command, the acp handler with its fake
-/// agent, the pipe terminal and the git safe house.
+/// agent, the pipe terminal, the git safe house and `ai6ctl`.
 const BUILD: &str = "cargo build -p ai6 -p ai6-agent-acp -p ai6-terminal-pipe \
-                     -p ai6-safehouse-git --features ai6/cli";
+                     -p ai6-safehouse-git -p ai6ctl --features ai6/cli";
 
 /// The program `name` of another package.
 pub(crate) fn program(name: &str) -> PathBuf {

@@ -35,7 +35,7 @@ says what it does and what it leaves to you.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 # The programs some tests start from another package: no test starts Cargo itself.
-cargo build -p ai6 -p ai6-agent-acp -p ai6-terminal-pipe -p ai6-safehouse-git --features ai6/cli
+cargo build -p ai6 -p ai6-agent-acp -p ai6-terminal-pipe -p ai6-safehouse-git -p ai6ctl --features ai6/cli
 cargo test --workspace --all-features
 
 cd clients/outer-office
