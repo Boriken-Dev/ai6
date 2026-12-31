@@ -1,6 +1,7 @@
 //! AI6 asks an answer-only Agent to review a held outbox entry. Both the review and the
 //! outbox are durable, so another Headquarters Station can pick up where the first left off.
 
+use serde::de::{IgnoredAny, IntoDeserializer as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -17,7 +18,6 @@ use crate::directorates::registry::mission_ids::MissionEntry;
 use crate::directorates::registry::store::{Brief, FiledBrief};
 use crate::station::server::DaemonState;
 use crate::station::server::{credentials, green_ink};
-use crate::wire::OpaqueJson;
 
 const SOURCE: &str = "issue-publication";
 const REFERENCE: &str = "issue-publication:";
@@ -38,27 +38,34 @@ enum Decision {
     Refuse { reason: String },
 }
 
-/// The members of an outbox payload a publication review reads, each an object or nothing.
+/// The members of an outbox payload a publication review reads.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Members {
-    publisher: OpaqueJson,
-    publication: OpaqueJson,
+    publisher: Option<ReviewRequest>,
+    publication: Option<IgnoredAny>,
 }
 
 impl Members {
-    fn of(entry: &OutboxEntry) -> Self {
-        if entry.payload.is_object() {
-            entry.payload.read().unwrap_or_default()
-        } else {
-            Self::default()
+    fn of(entry: &OutboxEntry) -> Result<Self, String> {
+        if !entry.payload.is_object() {
+            return Ok(Self::default());
         }
+        serde_path_to_error::deserialize(entry.payload.as_deserializer().into_deserializer())
+            .map_err(|error| format!("the entry's payload cannot be read: {error}"))
     }
 }
 
+/// Whether a publication review holds or held the entry. One whose review request cannot be
+/// read counts, so that it is not taken for a post nobody reviews.
 pub(super) fn is_reviewed_post(entry: &OutboxEntry) -> bool {
-    let members = Members::of(entry);
-    members.publisher.is_object() || members.publication.is_object()
+    !matches!(
+        Members::of(entry),
+        Ok(Members {
+            publisher: None,
+            publication: None,
+        })
+    )
 }
 
 pub(in crate::station::server) fn is_publication_brief(brief: &Brief) -> bool {
@@ -89,10 +96,19 @@ pub(in crate::station::server) fn review_publications(state: &DaemonState) {
         return;
     };
     let desk = IssueDesk::new(state.clone());
-    for entry in entries.into_iter().filter(|entry| {
-        entry.state == OutboxState::Held && Members::of(entry).publisher.is_object()
-    }) {
-        if let Err(error) = advance(&desk, &entry) {
+    for entry in entries
+        .into_iter()
+        .filter(|entry| entry.state == OutboxState::Held)
+    {
+        let advanced = match Members::of(&entry) {
+            Ok(Members {
+                publisher: Some(request),
+                ..
+            }) => advance(&desk, &entry, &request),
+            Ok(_) => Ok(()),
+            Err(reason) => Err(reason),
+        };
+        if let Err(error) = advanced {
             tracing::warn!(
                 "outbox {} publication review could not advance: {error}",
                 entry.id
@@ -101,10 +117,7 @@ pub(in crate::station::server) fn review_publications(state: &DaemonState) {
     }
 }
 
-fn advance(desk: &IssueDesk, entry: &OutboxEntry) -> Result<(), String> {
-    let Ok(request) = Members::of(entry).publisher.decode::<ReviewRequest>() else {
-        return Ok(());
-    };
+fn advance(desk: &IssueDesk, entry: &OutboxEntry, request: &ReviewRequest) -> Result<(), String> {
     let state = &desk.state;
     let id = format!("{SOURCE}-{}", entry.id);
     let naming = MissionEntry::review(&entry.operation, &id);
@@ -126,7 +139,7 @@ fn advance(desk: &IssueDesk, entry: &OutboxEntry) -> Result<(), String> {
             return Ok(());
         }
         if let Some((publisher, decision)) = decision(filed) {
-            return resolve(desk, entry, &request, publisher, decision);
+            return resolve(desk, entry, request, publisher, decision);
         }
         let delay = state.station.limits().sources.retry_backoff.0.as_secs_f64();
         if filed
@@ -141,7 +154,7 @@ fn advance(desk: &IssueDesk, entry: &OutboxEntry) -> Result<(), String> {
     if state.roster.role(&request.instructions.role).is_err() {
         return Ok(());
     }
-    let mut brief = brief(entry, &request, id);
+    let mut brief = brief(entry, request, id);
     brief.body = credentials::mask_tracker(state, &brief.body);
     // Distinguish a retry from the just-ended brief, without making another Mission.
     brief.data.asked_at = Some(state.clock.now());

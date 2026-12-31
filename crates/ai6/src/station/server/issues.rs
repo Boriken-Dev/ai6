@@ -10,7 +10,8 @@
 
 #[cfg(test)]
 use crate::TimelineDetailKey;
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde::de::{IgnoredAny, IntoDeserializer as _};
+use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -184,7 +185,7 @@ pub(super) struct WriteReply {
     status: IssueStatus,
     entry: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    approvals: Option<Option<StoredApprovalIds>>,
+    approvals: Option<Option<Vec<String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -226,55 +227,29 @@ struct PostFields {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct StoredWrite {
-    #[serde(deserialize_with = "read_field")]
     plain: Option<String>,
-    #[serde(deserialize_with = "read_field")]
     retry_key: Option<String>,
-    #[serde(deserialize_with = "read_field")]
-    approvals: Option<StoredApprovalIds>,
-    #[serde(deserialize_with = "has_publisher")]
-    publisher: bool,
-    #[serde(deserialize_with = "read_reviewed_write")]
+    approvals: Option<Vec<String>>,
+    publisher: Option<IgnoredAny>,
     publication: Option<ReviewedWrite>,
 }
 
 #[derive(Deserialize)]
 struct ReviewedWrite {
-    #[serde(default, deserialize_with = "read_field")]
+    #[serde(default)]
     footer: Option<String>,
 }
 
-/// The desk only echoes this field. Preserve older stored rows even if they
-/// carry a shape the current writer would never produce.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-enum StoredApprovalIds {
-    Ids(Vec<String>),
-    Legacy(OpaqueJson),
-}
-
-fn read_field<'de, D: Deserializer<'de>, T: DeserializeOwned>(
-    decoder: D,
-) -> Result<Option<T>, D::Error> {
-    OpaqueJson::deserialize(decoder).map(|raw| raw.read())
-}
-
-fn has_publisher<'de, D: Deserializer<'de>>(decoder: D) -> Result<bool, D::Error> {
-    OpaqueJson::deserialize(decoder).map(|raw| raw.is_object())
-}
-
-fn read_reviewed_write<'de, D: Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<ReviewedWrite>, D::Error> {
-    let raw = OpaqueJson::deserialize(decoder)?;
-    Ok(raw.is_object().then(|| raw.read()).flatten())
-}
-
+/// What `entry`'s payload says of the write; nothing, said in the log, when it cannot be read.
 fn stored_write(entry: &OutboxEntry) -> StoredWrite {
     if !entry.payload.is_object() {
         return StoredWrite::default();
     }
-    entry.payload.read().unwrap_or_default()
+    serde_path_to_error::deserialize(entry.payload.as_deserializer().into_deserializer())
+        .unwrap_or_else(|error| {
+            tracing::warn!("outbox {}: its payload cannot be read: {error}", entry.id);
+            StoredWrite::default()
+        })
 }
 
 impl IssueDesk {
@@ -1828,7 +1803,7 @@ fn answer_of(entry: &OutboxEntry) -> WriteReply {
         OutboxState::Held => {
             answer.status = IssueStatus::Pending;
             let stored = stored_write(entry);
-            answer.next = Some(if stored.publisher {
+            answer.next = Some(if stored.publisher.is_some() {
                 "the Station is waiting for the publisher Agent to review this draft"
             } else {
                 answer.approvals = Some(stored.approvals);
