@@ -53,6 +53,7 @@ pub fn ai6_agent_codex::CodexHandler::session_commands(&self) -> core::result::R
 pub fn ai6_agent_codex::CodexHandler::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_codex::CodexHandler::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_codex::CodexHandler::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
+pub fn ai6_agent_codex::CodexHandler::takes_mid_turn_messages(&self) -> core::result::Result<bool, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_codex::CodexHandler::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_codex::CodexHandler::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 impl ai6::directorates::section_00::agent::AgentHandlerOffers for ai6_agent_codex::CodexHandler
