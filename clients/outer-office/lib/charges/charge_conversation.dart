@@ -330,14 +330,17 @@ class ChargeConversation extends ChangeNotifier {
     return (live, double.infinity);
   }
 
-  /// The person's prompts in [live] whose turn is still to come while another runs. One the
-  /// Station tells again after it came back stands in place of the first.
-  ({Set<AttachFrame> next, Set<AttachFrame> repeated}) _pending(
+  /// Where each of the person's prompts in [live] is: in the turn that runs, or still to come
+  /// while another does. One the Station tells again after it came back stands in place of the
+  /// first.
+  ({Map<AttachFrame, String> notes, Set<AttachFrame> repeated}) _pending(
     List<AttachFrame> live,
   ) {
     final next = <AttachFrame>[];
     final repeated = <AttachFrame>{};
     final before = <AttachFrame>{};
+    final waiting = <AttachFrame>{};
+    final read = <AttachFrame>{};
     for (final frame in live) {
       switch (frame.kind) {
         case 'ready':
@@ -355,6 +358,20 @@ class ChargeConversation extends ChangeNotifier {
             repeated.add(told);
           }
           next.add(frame);
+        case 'event' when marksMessage(frame):
+          final one = next
+              .where((one) => one.text('text') == frame.text('text'))
+              .firstOrNull;
+          if (one == null) break;
+          if (frame.text('kind') == 'message.read') {
+            next.remove(one);
+            read.add(one);
+          } else {
+            waiting.add(one);
+          }
+        case 'turn' when frame.data['state'] == 'ended':
+          // What that turn did not read is a turn of its own now.
+          waiting.clear();
         case 'turn'
             when frame.data['state'] == 'begun' &&
                 me.contains(frame.text('by')) &&
@@ -362,7 +379,17 @@ class ChargeConversation extends ChangeNotifier {
           next.removeAt(0);
       }
     }
-    return (next: next.toSet(), repeated: repeated);
+    return (
+      notes: {
+        for (final one in read) one: 'Read',
+        if (attachment.busy)
+          for (final one in next)
+            one: waiting.contains(one)
+                ? 'Waiting for this step to end'
+                : 'Next, after this turn',
+      },
+      repeated: repeated,
+    );
   }
 
   /// The conversation as the chat draws it, oldest first.
@@ -374,7 +401,7 @@ class ChargeConversation extends ChangeNotifier {
       attachment,
       me: me,
       charge: true,
-      next: attachment.busy ? pending.next : const {},
+      notes: pending.notes,
       frames: [
         for (final frame in _earlier)
           if (frame.kind == 'prompt'
