@@ -73,60 +73,59 @@ impl PublishedSource {
 pub type PublishedSources = BTreeMap<String, BTreeMap<String, PublishedSource>>;
 
 /// The plain-data keys of a Station's check-in. A key a Station leaves out reads as its
-/// default, and a key that does not read claims nothing, so an older or newer peer is
-/// understood as far as it goes.
+/// default; one that holds another type refuses the check-in, naming the key.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 pub struct CheckIn {
     /// The Station's host name.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "read_key"
+        deserialize_with = "named::host"
     )]
     pub host: Option<String>,
     /// The operating system it runs on.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "read_key"
+        deserialize_with = "named::platform"
     )]
     pub platform: Option<String>,
     /// Its process ID.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "read_key"
+        deserialize_with = "named::process_id"
     )]
     pub process_id: Option<u32>,
     /// Its roles.
-    #[serde(default, deserialize_with = "read_key")]
+    #[serde(default, deserialize_with = "named::roles")]
     #[map(default)]
     pub roles: Vec<String>,
     /// How many Missions it runs at once; 0 for a Station that runs none.
-    #[serde(default, deserialize_with = "read_key")]
+    #[serde(default, deserialize_with = "named::capacity")]
     #[map(default)]
     pub capacity: usize,
     /// How many Runs it has running.
-    #[serde(default, deserialize_with = "read_key")]
+    #[serde(default, deserialize_with = "named::running")]
     #[map(default)]
     pub running: usize,
     /// Its labels.
-    #[serde(default, deserialize_with = "read_key")]
+    #[serde(default, deserialize_with = "named::labels")]
     #[map(default)]
     pub labels: BTreeMap<String, String>,
     /// The Operations whose checkout it has.
-    #[serde(default, deserialize_with = "read_key")]
+    #[serde(default, deserialize_with = "named::operations")]
     #[map(default)]
     pub operations: Vec<String>,
     /// The AgentHandler providers it can run; absent when it did not report them.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "read_key"
+        deserialize_with = "named::handlers"
     )]
     pub handlers: Option<Vec<String>>,
     /// Every Operation it may place a Mission of, which is wider than `operations`.
-    #[serde(default, deserialize_with = "read_key")]
+    #[serde(default, deserialize_with = "named::runnable_operations")]
     #[map(default)]
     pub runnable_operations: Vec<String>,
     /// Every roster Operation's ancestors, nearest first; absent when they did not fit the
@@ -134,11 +133,11 @@ pub struct CheckIn {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "read_key"
+        deserialize_with = "named::operation_lineage"
     )]
     pub operation_lineage: Option<BTreeMap<String, Vec<String>>>,
     /// The names Operations are called by.
-    #[serde(default, deserialize_with = "read_key")]
+    #[serde(default, deserialize_with = "named::operation_names")]
     #[map(default)]
     pub operation_names: BTreeMap<String, String>,
     /// For each Operation with a checkout and no repository address, what a person is told: its
@@ -147,7 +146,7 @@ pub struct CheckIn {
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
-        deserialize_with = "read_key"
+        deserialize_with = "named::repository_notes"
     )]
     #[map(default, skip_serializing_if = BTreeMap::is_empty)]
     pub repository_notes: BTreeMap<String, String>,
@@ -156,7 +155,7 @@ pub struct CheckIn {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "read_key"
+        deserialize_with = "named::source_facts"
     )]
     pub source_facts: Option<PublishedSources>,
     /// What judging the Station's configuration against its effective policy found, plus runtime
@@ -164,7 +163,7 @@ pub struct CheckIn {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "read_key"
+        deserialize_with = "named::settings"
     )]
     pub settings: Option<SettingsStatus>,
 }
@@ -602,35 +601,41 @@ pub struct SettingsStatus {
     pub notices: Vec<SettingsNotice>,
 }
 
-fn read_key<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::de::DeserializeOwned + Default,
-{
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(T::deserialize(value).unwrap_or_default())
+/// A key that holds another type refuses the check-in, naming the key.
+macro_rules! named_keys {
+    ($($key:ident),+ $(,)?) => {
+        mod named {
+            use serde::{Deserialize, Deserializer, de::Error as _};
+            $(
+                pub(super) fn $key<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+                    deserializer: D,
+                ) -> Result<T, D::Error> {
+                    T::deserialize(deserializer).map_err(|error| {
+                        D::Error::custom(format_args!("{}: {error}", stringify!($key)))
+                    })
+                }
+            )+
+        }
+    };
 }
 
-impl CheckIn {
-    /// The plain-data field names shared with a Registry check-in.
-    pub const KEYS: &'static [&'static str] = &[
-        "host",
-        "platform",
-        "process_id",
-        "roles",
-        "capacity",
-        "running",
-        "labels",
-        "operations",
-        "handlers",
-        "runnable_operations",
-        "operation_lineage",
-        "operation_names",
-        "repository_notes",
-        "source_facts",
-        "settings",
-    ];
-}
+named_keys!(
+    host,
+    platform,
+    process_id,
+    roles,
+    capacity,
+    running,
+    labels,
+    operations,
+    handlers,
+    runnable_operations,
+    operation_lineage,
+    operation_names,
+    repository_notes,
+    source_facts,
+    settings
+);
 
 /// The gateway's answer to a Run's registration.
 #[non_exhaustive]
@@ -763,21 +768,30 @@ mod tests {
     }
 
     #[test]
-    fn a_check_in_reads_what_it_wrote_and_a_key_that_does_not_read_claims_nothing() {
-        let mut info = serde_json::to_value(CheckIn {
+    fn a_check_in_refuses_a_key_of_the_wrong_type_naming_it() {
+        let written = serde_json::to_value(CheckIn {
             roles: vec!["head".to_owned()],
             capacity: 3,
             ..CheckIn::default()
         })
         .unwrap();
-        info["running"] = serde_json::json!("many");
-        info["labels"] = serde_json::json!(["not", "a", "map"]);
+        for (key, odd) in [
+            ("running", serde_json::json!("many")),
+            ("labels", serde_json::json!(["not", "a", "map"])),
+            ("roles", serde_json::Value::Null),
+        ] {
+            let mut info = written.clone();
+            info[key] = odd;
+            let refused = serde_json::from_value::<CheckIn>(info)
+                .unwrap_err()
+                .to_string();
+            assert!(refused.starts_with(&format!("{key}: ")), "{refused}");
+        }
+        // A key this build does not have is passed over.
+        let mut info = written;
         info["theaters"] = serde_json::json!([{"id": "local"}]);
         let read: CheckIn = serde_json::from_value(info).unwrap();
-        assert_eq!(read.roles, ["head"]);
         assert_eq!(read.capacity, 3);
-        assert_eq!(read.running, 0);
-        assert!(read.labels.is_empty());
     }
 
     #[test]

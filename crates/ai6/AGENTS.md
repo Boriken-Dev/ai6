@@ -3341,8 +3341,9 @@ pub fn expires(&self) -> f64
 ```
 
 `check_in` atomically replaces the Station's JSON record under `stations/` and stamps its
-identity and check-in time. Each known key decodes independently. The record retains
-unrecognized peer fields in `CheckIn::extras`. Station IDs are non-empty, at most
+identity and check-in time. A record is read as its types: a known key that holds another type
+refuses the whole record, naming the key, and its Station is left out until it checks in again.
+The record retains unrecognized peer fields in `CheckIn::extras`. Station IDs are non-empty, at most
 256 UTF-8 bytes and contain no control characters. `stations(within)` returns fresh,
 valid records in stable filename order and skips malformed, stale or oversized files.
 Records are bounded by `[registry.limits.stations] record_bytes` (1 MiB) and scans by its

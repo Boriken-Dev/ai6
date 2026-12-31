@@ -63,7 +63,6 @@ pub use check_in::{
     ControlLiveness, CoverageState, FailedStart, ModelFound, NodeReport, PollFailure, PollStep,
     RunLiveness, SourcePollLiveness, SourcePollState,
 };
-pub(crate) use check_in::{CheckInFields, CheckInWireOverrides};
 
 use std::collections::BTreeMap;
 
