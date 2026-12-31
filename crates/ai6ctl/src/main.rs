@@ -7108,6 +7108,17 @@ fn print_effective(effective: &EffectiveOperation) {
     }
 }
 
+/// How many Runs the Mission has had. A list names only its latest one, whose number says it.
+fn run_count(mission: &BoardMission) -> usize {
+    mission
+        .runs
+        .iter()
+        .filter_map(|run| run.number)
+        .chain(mission.history.iter().map(|run| run.number))
+        .filter_map(|number| usize::try_from(number).ok())
+        .fold(mission.runs.len(), usize::max)
+}
+
 fn print_missions(missions: impl IntoIterator<Item = BoardMission>) {
     println!("OPERATION\tMISSION\tRUNS\tNAME\tUID");
     for mission in missions {
@@ -7115,7 +7126,7 @@ fn print_missions(missions: impl IntoIterator<Item = BoardMission>) {
             "{}\t{}\t{}\t{}\t{}",
             plain(&mission.operation_id),
             shown_mission(&mission),
-            mission.runs.len(),
+            run_count(&mission),
             mission_name(&mission),
             plain(&mission.mission_id)
         );
@@ -7216,7 +7227,7 @@ fn print_mission(mission: &BoardMission) {
         "{}\t{}\t{}\t{}\t{}",
         plain(&mission.operation_id),
         shown_mission(mission),
-        mission.runs.len(),
+        run_count(mission),
         mission_name(mission),
         plain(&mission.mission_id)
     );
@@ -7813,6 +7824,28 @@ mod tests {
         assert_eq!(shown_mission(&plain_mission), "ai6-1");
         assert_eq!(mission_name(&plain_mission), "-");
         assert_eq!(mission_item_url(&plain_mission), None);
+    }
+
+    #[test]
+    fn a_listed_mission_counts_every_run_it_had_by_its_latest_ones_number() {
+        let listed = |runs: serde_json::Value| -> BoardMission {
+            serde_json::from_value(serde_json::json!({
+                "operation_id": "G", "mission_id": "G-1", "runs": runs,
+            }))
+            .unwrap()
+        };
+        let run = |number: Option<u32>| {
+            let mut run = serde_json::json!({
+                "operation_id": "G", "mission_id": "G-1", "run_id": "latest", "sequence": 0,
+            });
+            if let Some(number) = number {
+                run["number"] = number.into();
+            }
+            run
+        };
+        assert_eq!(run_count(&listed(serde_json::json!([run(Some(3))]))), 3);
+        assert_eq!(run_count(&listed(serde_json::json!([run(None)]))), 1);
+        assert_eq!(run_count(&listed(serde_json::json!([]))), 0);
     }
 
     #[test]

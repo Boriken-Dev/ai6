@@ -821,6 +821,50 @@ impl BriefStore for SqlRegistry {
         })
     }
 
+    fn reclaim_finished(
+        &self,
+        key: &str,
+        station: &str,
+        duration: Duration,
+        meta: LeaseMeta,
+    ) -> io::Result<Option<Lease>> {
+        validate_registry_key(key)?;
+        check_lease_request(station, duration)?;
+        self.write(|tx, changed| {
+            hold_filed(tx)?;
+            let Some(row) = brief_in(tx, key)? else {
+                return Ok(None);
+            };
+            if !row.state.is_over() {
+                return Ok(None);
+            }
+            let brief = row.filed(row.brief_as_it_came())?.brief;
+            let number = u32::try_from(row.claims)
+                .ok()
+                .and_then(|previous| previous.checked_add(1))
+                .ok_or_else(|| invalid_data("Registry attempt count is exhausted"))?;
+            start_over(tx, row, &brief, changed, &self.current_limits().briefs)?;
+            let expires = end(tx.now()? + duration.as_secs_f64())?;
+            let lease = LeaseRow::new(station.to_owned(), expires, number, meta);
+            let taken = set_lease(
+                tx,
+                &by_key(key).and(is(BriefState::New)),
+                &lease,
+                &[
+                    ("state", Expr::value(BriefState::Claimed.word())),
+                    ("claims", Expr::value(number)),
+                    ("changed", Expr::value(changed)),
+                ],
+            )?;
+            if taken != 1 {
+                return Err(io::Error::other(
+                    "a finished brief could not be claimed again",
+                ));
+            }
+            Ok(Some(lease.lease(key)?))
+        })
+    }
+
     fn retarget_queued_brief(&self, brief: &Brief, entry: &MissionEntry) -> io::Result<bool> {
         brief.validate()?;
         let Some(name) = entry.book_name() else {

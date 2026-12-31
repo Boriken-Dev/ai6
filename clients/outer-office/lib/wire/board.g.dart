@@ -14,6 +14,7 @@ class WireBoardRun {
     this.updatedAt,
     this.exposure = const [],
     this.stationId,
+    this.number,
     this.agent,
     this.attention,
   });
@@ -45,6 +46,9 @@ class WireBoardRun {
   /// The Station that holds, or last held, the Run, from its Registry record; absent without a Registry or before the Station records the Run.
   final String? stationId;
 
+  /// Which of its Mission's Runs it is, from 1, from its Registry record: the board lists a Mission's latest Run, so this is also how many it has had. Absent for one not recorded.
+  final int? number;
+
   /// The Agent the Mission's published brief names; absent before the brief arrives or when it names none. Every Run of a Mission carries the same one.
   final String? agent;
 
@@ -61,6 +65,7 @@ class WireBoardRun {
     updatedAt: json['updated_at'] == null ? null : (json['updated_at'] as num).toDouble(),
     exposure: json['exposure'] == null ? const [] : [for (final item0 in json['exposure'] as List<dynamic>) item0 as String],
     stationId: json['station_id'] == null ? null : json['station_id'] as String,
+    number: json['number'] == null ? null : (json['number'] as num).toInt(),
     agent: json['agent'] == null ? null : json['agent'] as String,
     attention: json['attention'] == null ? null : json['attention'] as String,
   );
