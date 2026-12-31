@@ -109,7 +109,7 @@ impl AgentHandlerOffers for StandInClaude {}
 
 /// A Station whose Agent 007 is on the stand-in, drawing from a pool of two `config-dir`
 /// accounts, `a` taken first; `a` stops at a limit once.
-fn two_logins(root: &Path, operation: &str) -> (DaemonState, PathBuf, PathBuf) {
+fn two_logins(root: &Path, operation: &str, agent: &str) -> (DaemonState, PathBuf, PathBuf) {
     let (a, b) = (root.join("a"), root.join("b"));
     for directory in [&a, &b] {
         fs::create_dir_all(directory).unwrap();
@@ -124,11 +124,11 @@ fn two_logins(root: &Path, operation: &str) -> (DaemonState, PathBuf, PathBuf) {
         )
     };
     let loadouts = format!(
-        "[pool.desk]\nhandler = \"claude\"\nbalance = \"priority\"\n{}{}",
+        "[pool.desk]\nhandler = \"claude\"\nstrategy = \"priority\"\n{}{}",
         account("a", &a, 2),
         account("b", &b, 1)
     );
-    let (mut state, _now, _) = pooled_state(root, operation, "", &loadouts);
+    let (mut state, _now, _) = pooled_state(root, operation, agent, &loadouts);
     state.station = state
         .station
         .clone()
@@ -137,7 +137,7 @@ fn two_logins(root: &Path, operation: &str) -> (DaemonState, PathBuf, PathBuf) {
         .build();
     fs::write(
         root.join("agents.toml"),
-        "[agent.007]\nhandler = \"claude\"\n",
+        format!("[agent.007]\nhandler = \"claude\"\n{agent}"),
     )
     .unwrap();
     state.roster = Arc::new(crate::directorates::m::roster::Roster::read_dir(root).unwrap());
@@ -178,7 +178,7 @@ fn actions(state: &DaemonState) -> Vec<String> {
 #[tokio::test]
 async fn a_run_on_a_login_goes_on_on_another_account_with_its_own_record() {
     let root = tempfile::tempdir().unwrap();
-    let (state, a, b) = two_logins(root.path(), "");
+    let (state, a, b) = two_logins(root.path(), "", "");
     let other = a.join("projects/another/5f0c9a51-0000-4000-8000-000000000000.jsonl");
     fs::create_dir_all(other.parent().unwrap()).unwrap();
     fs::write(&other, "someone else's session\n").unwrap();
@@ -219,7 +219,7 @@ async fn a_run_on_a_login_goes_on_on_another_account_with_its_own_record() {
 #[tokio::test]
 async fn a_parked_mission_goes_on_when_another_account_of_its_pool_frees() {
     let root = tempfile::tempdir().unwrap();
-    let (state, _a, b) = two_logins(root.path(), "on_limit = \"wait\"\n");
+    let (state, _a, b) = two_logins(root.path(), "on_limit = \"wait\"\n", "");
     let other = AccountRef::new("desk", "b");
     state
         .intake
@@ -247,7 +247,7 @@ async fn a_parked_mission_goes_on_when_another_account_of_its_pool_frees() {
 #[tokio::test]
 async fn resume_names_the_soonest_account_when_none_has_room_and_takes_one_that_has() {
     let root = tempfile::tempdir().unwrap();
-    let (state, _a, b) = two_logins(root.path(), "on_limit = \"wait\"\n");
+    let (state, _a, b) = two_logins(root.path(), "on_limit = \"wait\"\n", "");
     let other = AccountRef::new("desk", "b");
     state
         .intake
@@ -289,7 +289,7 @@ async fn resume_names_the_soonest_account_when_none_has_room_and_takes_one_that_
 #[tokio::test]
 async fn a_record_that_is_gone_starts_a_new_run_and_the_timeline_says_why() {
     let root = tempfile::tempdir().unwrap();
-    let (state, a, _b) = two_logins(root.path(), "");
+    let (state, a, _b) = two_logins(root.path(), "", "");
     create_mission(&state, "carry-lost");
     start_mission_by_id(&state, "carry-lost").await;
     wait_for_state(&state, "carry-lost", MissionState::Parked).await;
@@ -315,7 +315,8 @@ async fn a_charge_takes_its_next_turn_on_another_account_with_its_record() {
         "[charge.\"operation:G\"]\nagent = \"007\"\nwake_every = \"none\"\n",
     )
     .unwrap();
-    let (state, _a, b) = two_logins(root.path(), "");
+    let held = "clearance = \"00\"\n";
+    let (state, _a, b) = two_logins(root.path(), held, held);
     let key = "charge--operation-G";
     let turns = || {
         state

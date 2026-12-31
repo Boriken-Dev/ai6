@@ -1792,11 +1792,11 @@ mod tests {
             let window = QuotaWindow::new("five_hour", at).used_permille(used);
             registry.report_quota(account, &[window]).unwrap();
         };
-        // `c` reported nothing and counts as half used; the latest reading of the login decides.
+        // `c` reported nothing and comes last; the latest reading of the login decides.
         report(&b, 100, NOW);
         report(&a, 900, NOW + 5.0);
         assert_eq!(state(registry, "b").highest_use(NOW, 500), 900);
-        assert_eq!(claim(registry, &two, "s2", "m3").as_deref(), Some("c"));
+        assert_eq!(claim(registry, &two, "s2", "m3").as_deref(), Some("b"));
         report(&b, 200, NOW + 9.0);
         assert_eq!(state(registry, "a").highest_use(NOW, 500), 200);
         assert_eq!(claim(registry, &two, "s2", "m4").as_deref(), Some("b"));

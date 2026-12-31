@@ -825,6 +825,7 @@ mod tests {
                 "mock-charge-codex",
                 "mock-charge-compact",
                 "mock-charge-desk",
+                "mock-charge-steer",
                 "mock-decider",
                 "mock-denied",
                 "mock-drip",

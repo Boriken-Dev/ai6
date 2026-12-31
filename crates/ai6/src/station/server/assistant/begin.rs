@@ -2238,7 +2238,7 @@ auth_token = { secret = "gateway-key" }
             )
         };
         let loadouts = format!(
-            "[pool.desk]\nhandler = \"claude\"\nbalance = \"priority\"\n{}{}",
+            "[pool.desk]\nhandler = \"claude\"\nstrategy = \"priority\"\n{}{}",
             account("a", 2),
             account("b", 1)
         );
