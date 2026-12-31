@@ -134,7 +134,7 @@ fn place(
         if let Some(cannot) = &entry.unavailable {
             why.get_or_insert_with(|| format!("Station {station}: {cannot}"));
         } else if !gateway.station_linked(station) {
-            why.get_or_insert_with(|| format!("Station {station} is not linked to a gateway."));
+            why.get_or_insert_with(|| format!("Station {station} is not connected right now."));
         } else {
             return Ok((station.clone(), entry.clone()));
         }

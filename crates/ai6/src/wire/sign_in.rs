@@ -103,6 +103,9 @@ pub struct SignInService {
     pub unavailable: Vec<SignInUnavailable>,
 }
 
+/// What a Station says of a service whose program it lacks. The gateway recognizes it, to say it of them all.
+pub const NOT_INSTALLED: &str = "it is not installed on this Station";
+
 /// Why a service cannot be signed in to at a Station.
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]

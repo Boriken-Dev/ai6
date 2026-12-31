@@ -16,14 +16,13 @@ use crate::directorates::q::harness_accounts;
 use crate::providers::SignInEntry;
 use crate::station::plugins::Plugins;
 use crate::station::renewer::Harness;
-use crate::wire::sign_in::SignInKeeps;
+use crate::wire::sign_in::{NOT_INSTALLED, SignInKeeps};
 
 /// The handlers that take an account of a kind some provider keeps.
 const HANDLERS: [&str; 2] = ["claude", "codex"];
 
 /// Why a method cannot be run for a person who is somewhere else.
-const NEEDS_A_BROWSER_HERE: &str =
-    "it needs a browser on the Station's own machine: run `ai6 pools sign-in` there";
+const NEEDS_A_BROWSER_HERE: &str = "this way works only in a browser on the Station's own computer";
 
 /// How an account of `kind` that `method` made is kept. A key the person types, which its service does not renew, is a
 /// secret like any other; what a service made, or renews, is the provider's to keep whole.
@@ -74,10 +73,7 @@ pub(crate) fn of_harness(id: &str, found: bool) -> Vec<SignInEntry> {
         .map(|method| {
             let mut entry = entry(method, vec![id.to_owned()], SignInKeeps::Login);
             if !found {
-                entry.unavailable = Some(format!(
-                    "the program `{}` is not on this Station's PATH",
-                    harness.program()
-                ));
+                entry.unavailable = Some(NOT_INSTALLED.to_owned());
             }
             entry
         })
@@ -152,8 +148,7 @@ mod tests {
     #[test]
     fn a_harness_whose_program_is_not_here_says_so() {
         for entry in of_harness("codex", false) {
-            let why = entry.unavailable.expect("it cannot run");
-            assert!(why.contains("codex"), "{why}");
+            assert_eq!(entry.unavailable.as_deref(), Some(NOT_INSTALLED));
         }
     }
 
@@ -184,7 +179,7 @@ mod tests {
         assert!(
             page.unavailable
                 .as_deref()
-                .is_some_and(|why| why.contains("ai6 pools sign-in"))
+                .is_some_and(|why| why == NEEDS_A_BROWSER_HERE)
         );
         assert_eq!(page.keeps, SignInKeeps::SignIn);
         assert!(

@@ -1193,7 +1193,7 @@ impl Default for AccountLimits {
             models_every: Seconds::new(3_600),
             model_probes: Limit::at(4),
             model_probe_timeout: TimeLimit::secs(20),
-            renew_every: Seconds::new(600),
+            renew_every: Seconds::new(240),
             renew_within: Seconds::new(3_600),
             renew_after: Seconds::new(6 * DAY),
             renew_timeout: Seconds::new(120),
