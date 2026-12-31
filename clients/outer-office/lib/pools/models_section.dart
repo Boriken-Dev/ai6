@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../main.dart';
 import '../widgets/oo_phone.dart';
 
+import 'package:caney/shell.dart' show HintButton;
+
 /// Which of the three answers a handler gave for one part of its start options.
 enum OptionOutcome { known, unknown, notSupported }
 
@@ -371,11 +373,12 @@ class _ModelsSectionState extends State<ModelsSection> {
           title: const Row(
             children: [
               Flexible(child: Text('Models by account')),
-              OoHint(
-                'What each account or route can start with, as its handler says. '
-                'Unknown means it could not say; not supported means the handler '
-                'cannot be asked.',
+              HintButton(
                 about: 'Models by account',
+                text:
+                    'What each account or route can start with, as its handler says. '
+                    'Unknown means it could not say; not supported means the handler '
+                    'cannot be asked.',
               ),
             ],
           ),

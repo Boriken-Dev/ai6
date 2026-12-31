@@ -15,6 +15,7 @@ import 'package:outer_office/theme/oo_backdrop.dart';
 import 'package:outer_office/theme/oo_decor.dart';
 
 import 'shell_navigation.dart';
+import 'table_finders.dart';
 
 const railPages = [
   'Overview',
@@ -282,24 +283,22 @@ void main() {
         );
     // By Operation's name: atlas, then harbor.
     expect(order(), ['preview-run-008', 'preview-run-007', 'preview-run-021']);
-    await tester.tap(find.text('Updated'));
+    await tester.tap(headerOf('Updated'));
     await tester.pumpAndSettle();
     expect(order(), ['preview-run-008', 'preview-run-021', 'preview-run-007']);
-    expect(find.text('Sorted by: updated'), findsOneWidget);
-    await tester.tap(find.text('Updated'));
+    await tester.tap(headerOf('Updated'));
     await tester.pumpAndSettle();
     expect(order().first, 'preview-run-007');
-    await tester.tap(find.text('State'));
+    await tester.tap(headerOf('State'));
     await tester.pumpAndSettle();
     expect(order(), ['preview-run-007', 'preview-run-008', 'preview-run-021']);
     // Every column sorts through the route.
-    await tester.tap(find.text('Run'));
+    await tester.tap(headerOf('Run'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Run'));
+    await tester.tap(headerOf('Run'));
     await tester.pumpAndSettle();
-    expect(find.text('Sorted by: run'), findsOneWidget);
     expect(order(), ['preview-run-021', 'preview-run-008', 'preview-run-007']);
-    await tester.tap(find.text('Operation'));
+    await tester.tap(headerOf('Operation'));
     await tester.pumpAndSettle();
     expect(order().first, 'preview-run-008', reason: 'atlas before harbor');
 

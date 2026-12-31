@@ -15,6 +15,8 @@ import '../widgets/oo_inline.dart';
 import '../widgets/oo_phone.dart';
 import '../wire/vocabularies.dart';
 
+import 'package:caney/shell.dart' show BadgeRow;
+
 /// The actions the signed-in person holds where a policy is edited: on [operationId], the
 /// Operation's own; globally, what the profile shows everywhere (the gateway's guard decides
 /// in the end).
@@ -308,9 +310,7 @@ class _RolesTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final held = heldActions(board, operationId);
     return ListView(
-      padding: onPhone(context)
-          ? const EdgeInsets.fromLTRB(8, 4, 8, ooUnderAction)
-          : const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      padding: ooListPadding(context),
       children: [
         if (view.managedBy != null)
           Text('Access is managed by authorizer ${view.managedBy}.'),
@@ -330,9 +330,8 @@ class _RolesTab extends StatelessWidget {
                   ],
                 ],
               ),
-              subtitle: OoBadgeLine(
+              subtitle: BadgeRow(
                 spacing: 6,
-                first: 2,
                 children: [
                   for (final action in role.actions)
                     Chip(

@@ -212,7 +212,7 @@ void main() {
     final gateway = _Gateway(const []);
     await _open(tester, _board(gateway));
     tester.view.physicalSize = const Size(1400, 2400);
-    await tester.tap(find.byKey(const Key('compartment-new')));
+    await tester.tap(find.text('New compartment'));
     await tester.pumpAndSettle();
     expect(find.text('What it grants'), findsWidgets);
     await tester.enterText(find.byKey(const Key('compartment-key')), 'LAPWING');

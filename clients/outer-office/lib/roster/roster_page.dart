@@ -18,6 +18,11 @@ import '../wire/vocabularies.dart';
 import '../widgets/oo_phone.dart';
 import '../theme/oo_icon.dart';
 
+import 'package:caney/shell.dart'
+    show BriefCard, HintButton, ItemBrief, ToolButton;
+
+import '../widgets/oo_list_bar.dart';
+
 /// The roster revision a Station runs, what it refused and which changed files wait for a
 /// restart, as it reported them at check-in.
 @immutable
@@ -432,9 +437,10 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
       ],
     );
     final summary = _summary(record);
-    return OoBriefCard(
-      open: widget.recordKey != null,
-      brief: OoBrief(name: record.key, rest: [summary]),
+    return BriefCard(
+      id: 'roster-${widget.kind}-${_station ?? ''}-${record.key}',
+      startsOpen: widget.recordKey != null,
+      brief: ItemBrief(name: record.key, rest: [summary]),
       onOpen: canEdit ? () => unawaited(_edit(record)) : null,
       wide: Card(
         child: ListTile(
@@ -443,10 +449,8 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
           trailing: actions,
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [Text(summary), actions],
-      ),
+      footer: actions,
+      child: Text(summary),
     );
   }
 
@@ -488,12 +492,16 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
           child: _SettingsDiffer(settingsDiffer),
         ),
     ];
-    return OoToolPage(
-      tools: OoPageTools(
-        count: _station == null ? null : 'Station $_station',
-        about: phone && untroubled != null
-            ? ('these records', banner(untroubled).words)
-            : null,
+    return OoListPage(
+      action: canAdd
+          ? (
+              label: 'Add',
+              icon: Icons.add,
+              onPressed: () => unawaited(_edit(null)),
+            )
+          : null,
+      bar: OoListBar<void>(
+        count: _station == null ? '' : 'Station $_station',
         tools: [
           if (_scoped)
             if (phone)
@@ -519,15 +527,17 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
               onPressed: widget.onClearKey,
               child: const Text('All records'),
             ),
+          if (phone && untroubled != null)
+            HintButton(
+              about: 'these records',
+              text: withoutBackticks(banner(untroubled).words),
+            ),
+          ToolButton(
+            icon: Icons.refresh,
+            tooltip: 'Refresh the roster',
+            onPressed: () => unawaited(_load()),
+          ),
         ],
-        refresh: ('Refresh the roster', () => unawaited(_load())),
-        action: canAdd
-            ? FilledButton.icon(
-                onPressed: () => unawaited(_edit(null)),
-                icon: const Icon(Icons.add),
-                label: const Text('Add'),
-              )
-            : null,
       ),
       notes: [
         if (records != null && (!phone || untroubled == null))
@@ -547,7 +557,7 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
           ),
         if (!phone) ...panels,
       ],
-      body: switch (records) {
+      body: (context) => switch (records) {
         null => Center(
           child: _loading
               ? const CircularProgressIndicator()

@@ -6,6 +6,10 @@ import '../shell/oo_notices.dart';
 import 'quartermaster_api.dart';
 import '../widgets/oo_phone.dart';
 
+import 'package:caney/shell.dart' show BriefCard, ItemBrief, ToolButton;
+
+import '../widgets/oo_list_bar.dart';
+
 /// The records of one kind as cards: each with what [details] draws under its key, and, for a
 /// person who may manage the kind, Add, Edit and Remove through the app's one record editor.
 ///
@@ -133,26 +137,30 @@ class _QmRecordListState<E> extends State<QmRecordList<E>> {
       for (final record in records ?? const <QmRecord>[])
         if (widget.focus == null || record.key == widget.focus) record,
     ];
-    return OoToolPage(
-      tools: OoPageTools(
+    return OoListPage(
+      action: canManage
+          ? (
+              label: 'Add ${widget.noun}',
+              icon: Icons.add,
+              onPressed: () => unawaited(_edit(null)),
+            )
+          : null,
+      bar: OoListBar<void>(
         count: records == null || shown.isEmpty
-            ? null
+            ? ''
             : '${shown.length} ${shown.length == 1 ? widget.noun : widget.plural}',
-        refresh: ('Refresh the ${widget.plural}', () => unawaited(_load())),
         tools: [
           if (widget.focus != null && widget.onFocus != null)
             TextButton(
               onPressed: () => widget.onFocus!(null),
               child: Text('All ${widget.plural}'),
             ),
+          ToolButton(
+            icon: Icons.refresh,
+            tooltip: 'Refresh the ${widget.plural}',
+            onPressed: () => unawaited(_load()),
+          ),
         ],
-        action: canManage
-            ? FilledButton.icon(
-                onPressed: () => unawaited(_edit(null)),
-                icon: const Icon(Icons.add),
-                label: Text('Add ${widget.noun}'),
-              )
-            : null,
       ),
       notes: [
         if (_error case final error?)
@@ -161,7 +169,7 @@ class _QmRecordListState<E> extends State<QmRecordList<E>> {
             child: Text(error),
           ),
       ],
-      body: records == null
+      body: (context) => records == null
           ? Center(
               child: _loading
                   ? const CircularProgressIndicator()
@@ -208,9 +216,10 @@ class _QmRecordListState<E> extends State<QmRecordList<E>> {
       ],
     ];
     final details = widget.details(context, record, _extra);
-    return OoBriefCard(
-      open: open,
-      brief: OoBrief(name: record.key, rest: [qmSummary(record)]),
+    return BriefCard(
+      id: 'qm-${widget.kind}-${record.station ?? ''}-${record.key}',
+      startsOpen: open,
+      brief: ItemBrief(name: record.key, rest: [qmSummary(record)]),
       wide: Card(
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -240,14 +249,8 @@ class _QmRecordListState<E> extends State<QmRecordList<E>> {
           ),
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 6,
-        children: [
-          details,
-          if (actions.isNotEmpty) Wrap(children: actions),
-        ],
-      ),
+      footer: actions.isEmpty ? null : Wrap(children: actions),
+      child: details,
     );
   }
 }

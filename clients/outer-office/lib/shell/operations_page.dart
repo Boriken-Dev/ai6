@@ -20,6 +20,10 @@ import '../theme/oo_tokens.dart';
 import '../wire/vocabularies.dart';
 import '../widgets/oo_phone.dart';
 
+import 'package:caney/shell.dart' show BriefCard, ItemBrief, ToolButton;
+
+import '../widgets/oo_list_bar.dart';
+
 /// The Operations open to the person, each with its Missions on the board counted by state;
 /// the route's `operation_id` shows only that one.
 ///
@@ -63,33 +67,28 @@ class _OperationsPageState extends State<OperationsPage>
     unawaited(checkRecordsTakeEdits());
   }
 
-  /// What leads the page: adding an Operation, the way to the roster's, and what is set.
-  OoPageTools _tools(BuildContext context, {int count = 0}) => OoPageTools(
-    count: count == 0
-        ? null
-        : '$count ${count == 1 ? 'Operation' : 'Operations'}',
+  /// The page's action, for who may change the roster.
+  OoAction? get _add => canChangeRecords
+      ? (
+          label: 'Add Operation',
+          icon: Icons.add,
+          onPressed: () => unawaited(editRecord()),
+        )
+      : null;
+
+  /// How many there are, the way to the roster's configuration, and what is set.
+  Widget _bar({int count = 0}) => OoListBar<void>(
     route: route,
     onRoute: onRoute,
-    action: canChangeRecords
-        ? FilledButton.icon(
-            onPressed: () => unawaited(editRecord()),
-            icon: const Icon(Icons.add),
-            label: const Text('Add Operation'),
-          )
-        : null,
+    searchable: false,
+    count: count == 0 ? '' : ooCounted(count, 'Operations'),
     tools: [
       if (board.canReadRoster)
-        if (onPhone(context))
-          IconButton(
-            tooltip: 'Operation configuration',
-            onPressed: () => onRoute(OoRecordHome.operation.route()),
-            icon: const Icon(Icons.tune),
-          )
-        else
-          TextButton(
-            onPressed: () => onRoute(OoRecordHome.operation.route()),
-            child: const Text('Operation configuration'),
-          ),
+        ToolButton(
+          icon: Icons.tune,
+          tooltip: 'Operation configuration',
+          onPressed: () => onRoute(OoRecordHome.operation.route()),
+        ),
     ],
   );
 
@@ -148,10 +147,11 @@ class _OperationsPageState extends State<OperationsPage>
       );
     }
     if (operations.isEmpty) {
-      return OoToolPage(
-        tools: _tools(context),
+      return OoListPage(
+        action: _add,
+        bar: _bar(),
         notes: _notes,
-        body: OoEmptyState(
+        body: (_) => OoEmptyState(
           icon: OoIconName.operations,
           backdrop: true,
           title: 'No Operations are open to this account.',
@@ -182,10 +182,11 @@ class _OperationsPageState extends State<OperationsPage>
 
     walk(operationTree(operations), 0);
     final phone = onPhone(context);
-    return OoToolPage(
-      tools: _tools(context, count: operations.length),
+    return OoListPage(
+      action: _add,
+      bar: _bar(count: operations.length),
       notes: _notes,
-      body: ListView.separated(
+      body: (context) => ListView.separated(
         padding: ooListPadding(context),
         itemCount: rows.length,
         separatorBuilder: (_, _) => SizedBox(height: phone ? 0 : 12),
@@ -402,8 +403,9 @@ class _OperationCard extends StatelessWidget {
       for (final state in words.attentionStates.words)
         if (counts[state] case final count?) '$count $state',
     ];
-    return OoBriefCard(
-      brief: OoBrief(
+    return BriefCard(
+      id: 'operation-${operation.operationId}',
+      brief: ItemBrief(
         name: OperationNames.of(operation.operationId),
         sign: toggle ?? const OoIcon(OoIconName.operations),
         wrong: wanted.isEmpty ? null : wanted.join(' · '),
@@ -454,12 +456,10 @@ class _OperationCard extends StatelessWidget {
           ),
         ),
       ),
+      footer: edits.isEmpty ? null : Wrap(children: edits),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (edits.isNotEmpty) Wrap(children: edits),
-          ...rest,
-        ],
+        children: rest,
       ),
     );
   }

@@ -16,6 +16,7 @@ import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoPage;
 import '../wire/vocabularies.dart';
 import '../widgets/oo_phone.dart';
+import '../widgets/oo_list_bar.dart';
 
 /// A change the gateway refused, in its words.
 class CompartmentRefused implements Exception {
@@ -304,11 +305,16 @@ class _CompartmentsPageState extends State<CompartmentsPage> {
     final shown = selected == null
         ? views
         : views.where((view) => view.id == selected).toList();
-    return OoToolPage(
-      tools: OoPageTools(
-        count: shown.isEmpty
-            ? null
-            : '${shown.length} ${shown.length == 1 ? 'compartment' : 'compartments'}',
+    return OoListPage(
+      action: manages
+          ? (
+              label: 'New compartment',
+              icon: Icons.add,
+              onPressed: () => unawaited(_edit(null)),
+            )
+          : null,
+      bar: OoListBar<void>(
+        count: shown.isEmpty ? '' : ooCounted(shown.length, 'compartments'),
         tools: [
           if (selected != null)
             TextButton(
@@ -316,15 +322,8 @@ class _CompartmentsPageState extends State<CompartmentsPage> {
               child: const Text('All compartments'),
             ),
         ],
-        action: manages
-            ? FilledButton(
-                key: const Key('compartment-new'),
-                onPressed: () => unawaited(_edit(null)),
-                child: const Text('New compartment'),
-              )
-            : null,
       ),
-      body: ListView(
+      body: (context) => ListView(
         padding: ooListPadding(context),
         children: [
           if (_problem case final problem?)

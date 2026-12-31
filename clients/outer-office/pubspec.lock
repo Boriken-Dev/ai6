@@ -45,8 +45,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/dart/cabuya"
-      ref: "958a0b4f9a3c65eb849e90abfbd1a59344fa03fa"
-      resolved-ref: "958a0b4f9a3c65eb849e90abfbd1a59344fa03fa"
+      ref: "3a14c251fb7bb125a6e805ab30acce9545238caf"
+      resolved-ref: "3a14c251fb7bb125a6e805ab30acce9545238caf"
       url: "https://github.com/Boriken-Dev/cabuya.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -54,17 +54,17 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "30a9607a690426c1637f8d784ea1a5462f650721"
-      resolved-ref: "30a9607a690426c1637f8d784ea1a5462f650721"
+      ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
+      resolved-ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
   caney_core:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
       path: "packages/caney_core"
-      ref: "30a9607a690426c1637f8d784ea1a5462f650721"
-      resolved-ref: "30a9607a690426c1637f8d784ea1a5462f650721"
+      ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
+      resolved-ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -72,8 +72,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/caney_forms"
-      ref: "30a9607a690426c1637f8d784ea1a5462f650721"
-      resolved-ref: "30a9607a690426c1637f8d784ea1a5462f650721"
+      ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
+      resolved-ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -121,8 +121,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/dart/coqui_acp"
-      ref: "0d856b48ecdb3f15f099a77da37fa4ab860d008e"
-      resolved-ref: "0d856b48ecdb3f15f099a77da37fa4ab860d008e"
+      ref: a4035712e34db73f2a75744e56a48032ffdad68e
+      resolved-ref: a4035712e34db73f2a75744e56a48032ffdad68e
       url: "https://github.com/Boriken-Dev/coqui-acp.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -130,8 +130,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/dart/coqui_acp_chat"
-      ref: "0d856b48ecdb3f15f099a77da37fa4ab860d008e"
-      resolved-ref: "0d856b48ecdb3f15f099a77da37fa4ab860d008e"
+      ref: a4035712e34db73f2a75744e56a48032ffdad68e
+      resolved-ref: a4035712e34db73f2a75744e56a48032ffdad68e
       url: "https://github.com/Boriken-Dev/coqui-acp.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -139,8 +139,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/dart/coqui_acp_chat_ui"
-      ref: "0d856b48ecdb3f15f099a77da37fa4ab860d008e"
-      resolved-ref: "0d856b48ecdb3f15f099a77da37fa4ab860d008e"
+      ref: a4035712e34db73f2a75744e56a48032ffdad68e
+      resolved-ref: a4035712e34db73f2a75744e56a48032ffdad68e
       url: "https://github.com/Boriken-Dev/coqui-acp.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -370,8 +370,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/dart/guatiao"
-      ref: "3a959b56d49f66cedc98d57bb57cbece2f6ec61f"
-      resolved-ref: "3a959b56d49f66cedc98d57bb57cbece2f6ec61f"
+      ref: "59714ff29dde2e8a1213852ddb50d562cb200518"
+      resolved-ref: "59714ff29dde2e8a1213852ddb50d562cb200518"
       url: "https://github.com/Boriken-Dev/guatiao.git"
     source: git
     version: "0.0.0-alpha.1"
@@ -379,8 +379,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/dart/guatiao_flutter"
-      ref: "3a959b56d49f66cedc98d57bb57cbece2f6ec61f"
-      resolved-ref: "3a959b56d49f66cedc98d57bb57cbece2f6ec61f"
+      ref: "59714ff29dde2e8a1213852ddb50d562cb200518"
+      resolved-ref: "59714ff29dde2e8a1213852ddb50d562cb200518"
       url: "https://github.com/Boriken-Dev/guatiao.git"
     source: git
     version: "0.0.0-alpha.1"
@@ -388,8 +388,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/dart/guatiao_intake"
-      ref: "3a959b56d49f66cedc98d57bb57cbece2f6ec61f"
-      resolved-ref: "3a959b56d49f66cedc98d57bb57cbece2f6ec61f"
+      ref: "59714ff29dde2e8a1213852ddb50d562cb200518"
+      resolved-ref: "59714ff29dde2e8a1213852ddb50d562cb200518"
       url: "https://github.com/Boriken-Dev/guatiao.git"
     source: git
     version: "0.0.0-alpha.1"
@@ -397,8 +397,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/dart/guatiao_serde"
-      ref: "3a959b56d49f66cedc98d57bb57cbece2f6ec61f"
-      resolved-ref: "3a959b56d49f66cedc98d57bb57cbece2f6ec61f"
+      ref: "59714ff29dde2e8a1213852ddb50d562cb200518"
+      resolved-ref: "59714ff29dde2e8a1213852ddb50d562cb200518"
       url: "https://github.com/Boriken-Dev/guatiao.git"
     source: git
     version: "0.0.0-alpha.1"
@@ -775,6 +775,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.7.16"
+  toml:
+    dependency: transitive
+    description:
+      name: toml
+      sha256: "35a35f782228656a2af31e8c73d1353cc4ef3d683fd68af1111b44631879c05e"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.18.0"
   typed_data:
     dependency: transitive
     description:

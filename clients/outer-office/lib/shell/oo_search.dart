@@ -1,6 +1,7 @@
 import 'package:caney/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../routes/oo_filters.dart' show routeChipWords;
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/in_terminal.dart';
@@ -47,9 +48,26 @@ class OoSearchEntry {
 /// What the palette says about what it found, in this app's words: how many results of how many
 /// there were, and which kind.
 class OoSearchWords extends ShellWords {
-  OoSearchWords._();
+  OoSearchWords._([this._rows, this._bareChips = false]);
 
   static final instance = OoSearchWords._();
+
+  /// The words of a list's bar, which says how many there are as [rows] does. With
+  /// [bareChips] a chip says its value alone, for a list with one field.
+  static OoSearchWords counting(String rows, {bool bareChips = false}) =>
+      OoSearchWords._(rows, bareChips);
+
+  final String? _rows;
+  final bool _bareChips;
+
+  @override
+  String filteredRows(int shown, int total) =>
+      _rows ?? super.filteredRows(shown, total);
+
+  // App-wide: the bar's own dialog reads the words above it.
+  @override
+  String filterValue(String facet, String value) =>
+      _bareChips ? value : routeChipWords(facet, value);
 
   /// Set by the search each time it answers.
   bool actions = false;

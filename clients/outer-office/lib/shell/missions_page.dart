@@ -14,9 +14,10 @@ import 'missions_board.dart';
 import 'missions_search.dart';
 import 'missions_table.dart';
 import '../widgets/oo_data_table.dart' show OoTablePreferences;
+import '../widgets/oo_list_bar.dart';
 import '../widgets/oo_phone.dart';
 
-import 'package:caney/shell.dart' show SegmentOption, SegmentedChoice;
+import 'package:caney/shell.dart';
 
 import 'oo_empty.dart';
 import 'oo_link.dart';
@@ -363,17 +364,12 @@ class _MissionsPageState extends State<MissionsPage> {
     final phone = onPhone(context);
     final create = _creatable.isEmpty
         ? null
-        : FilledButton.icon(
-            key: const ValueKey('missions-new'),
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('New Mission'),
-            onPressed: () => _openNewMission(
-              _creatable.contains(listRoute['operation_id'])
-                  ? listRoute['operation_id']!
-                  : _creatable.first,
-            ),
+        : () => _openNewMission(
+            _creatable.contains(listRoute['operation_id'])
+                ? listRoute['operation_id']!
+                : _creatable.first,
           );
-    Widget boardViewFor(bool table) => CustomScrollView(
+    Widget boardViewFor(BuildContext context, bool table) => CustomScrollView(
       slivers: [
         if (phone)
           SliverToBoxAdapter(child: _phoneTools(listRoute, missions.length))
@@ -391,8 +387,14 @@ class _MissionsPageState extends State<MissionsPage> {
               ),
             ),
           ),
+          // What is set, as chips: the header and the doors are the filters.
           SliverToBoxAdapter(
-            child: OoFilterBar(route: listRoute, onRoute: widget.onRoute),
+            child: OoListBar<void>(
+              route: listRoute,
+              onRoute: widget.onRoute,
+              searchable: false,
+              foldBelow: 0,
+            ),
           ),
           SliverToBoxAdapter(child: _throughChips(listRoute)),
           if (!board.demo && listRoute['compartment'] == null)
@@ -403,11 +405,19 @@ class _MissionsPageState extends State<MissionsPage> {
                 onRoute: widget.onRoute,
               ),
             ),
-          if (_creatable.isNotEmpty && missions.isNotEmpty)
+          if (create != null && missions.isNotEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
-                child: Align(alignment: Alignment.centerLeft, child: create),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.icon(
+                    key: const ValueKey('missions-new'),
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('New Mission'),
+                    onPressed: create,
+                  ),
+                ),
               ),
             ),
           if (MediaQuery.sizeOf(context).width >= OoBreakpoints.compact)
@@ -509,7 +519,7 @@ class _MissionsPageState extends State<MissionsPage> {
         else
           SliverPadding(
             padding: phone
-                ? const EdgeInsets.fromLTRB(8, 4, 8, ooUnderAction)
+                ? ooListPadding(context)
                 : const EdgeInsets.fromLTRB(24, 8, 24, 36),
             sliver: SliverList.separated(
               itemCount: missions.length,
@@ -540,14 +550,18 @@ class _MissionsPageState extends State<MissionsPage> {
     );
     // A wide queue may be a table; the cards show each Mission's Runs, so they stay the
     // default, and a narrow queue always has them.
-    return OoThumbAction(
+    return OoListPage(
       // An empty board has the button in its middle.
-      action: phone && missions.isNotEmpty ? create : null,
-      child: LayoutBuilder(
+      action: phone && missions.isNotEmpty && create != null
+          ? (label: 'New Mission', icon: Icons.add, onPressed: create)
+          : null,
+      body: (context) => LayoutBuilder(
         builder: (context, box) => ValueListenableBuilder<bool>(
           valueListenable: OoTablePreferences.missionsAsTable,
-          builder: (context, asTable, _) =>
-              boardViewFor(asTable && box.maxWidth >= OoBreakpoints.compact),
+          builder: (context, asTable, _) => boardViewFor(
+            context,
+            asTable && box.maxWidth >= OoBreakpoints.compact,
+          ),
         ),
       ),
     );
@@ -556,8 +570,7 @@ class _MissionsPageState extends State<MissionsPage> {
   /// Whether a phone shows the search of the Registry, which its icon opens.
   bool _registry = false;
 
-  /// The phone's row: the Registry's search, the states with their counts and the doors behind
-  /// the filter, and the sort.
+  /// The phone's bar: the states with their counts, the Registry's search, the doors and the sort.
   Widget _phoneTools(OoRoute listRoute, int count) {
     final counts = <String, int>{};
     for (final mission in board.missionGroups()) {
@@ -568,45 +581,49 @@ class _MissionsPageState extends State<MissionsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        OoToolRow(
-          count: '$count ${count == 1 ? 'Mission' : 'Missions'}',
-          tools: [
-            if (search)
-              IconButton(
-                key: const ValueKey('open-search'),
-                tooltip: 'Search the Registry',
-                isSelected: _registry,
-                onPressed: () => setState(() => _registry = !_registry),
-                icon: const Icon(Icons.search),
-              ),
-            OoFilterMenu(
-              compact: true,
-              menuChildren: [
+        OoListBar<void>(
+          route: listRoute,
+          onRoute: widget.onRoute,
+          count: ooCounted(count, 'Missions'),
+          searchable: false,
+          facets: [
+            TableFacet(
+              'state',
+              label: routeFieldName('state'),
+              multiple: true,
+              values: [
                 for (final state in Vocabularies.current.boardStates.including(
                   counts.keys,
                 ))
                   if ((counts[state] ?? 0) > 0 || states.contains(state))
-                    CheckboxMenuButton(
-                      key: ValueKey('missions-state-$state'),
-                      value: states.contains(state),
-                      onChanged: (on) => widget.onRoute(
-                        listRoute.withField('state', [
-                          for (final held in states)
-                            if (held != state) held,
-                          if (on ?? false) state,
-                        ]),
+                    TableFacetValue(state, count: counts[state] ?? 0),
+              ],
+            ),
+          ],
+          tools: [
+            if (search)
+              ToolButton(
+                key: const ValueKey('open-search'),
+                icon: Icons.search,
+                tooltip: 'Search the Registry',
+                selected: _registry,
+                onPressed: () => setState(() => _registry = !_registry),
+              ),
+            // A menu of their own: how many Missions came by each door is not known.
+            ToolMenu(
+              icon: Icons.how_to_reg_outlined,
+              tooltip: 'Who asked',
+              items: () => [
+                for (final (_, label, field, word) in _doors)
+                  ShellMenuItem(
+                    label: label,
+                    checked: listRoute[field] == word,
+                    onPressed: () => widget.onRoute(
+                      listRoute.withField(
+                        field,
+                        listRoute[field] == word ? null : word,
                       ),
-                      child: Text('$state ${counts[state] ?? 0}'),
                     ),
-                const Divider(height: 1),
-                for (final (key, label, field, word) in _doors)
-                  CheckboxMenuButton(
-                    key: ValueKey(key),
-                    value: listRoute[field] == word,
-                    onChanged: (on) => widget.onRoute(
-                      listRoute.withField(field, on ?? false ? word : null),
-                    ),
-                    child: Text(label),
                   ),
               ],
             ),
@@ -615,19 +632,6 @@ class _MissionsPageState extends State<MissionsPage> {
               onRoute: widget.onRoute,
               defaultLabel: 'Last updated, newest first',
             ),
-          ],
-          chips: [
-            for (final key in listRoute.keys)
-              if (key != 'tab' && key != 'section' && key != 'order')
-                OoSetChip(
-                  key: ValueKey('filter-$key'),
-                  label: _doorLabel(listRoute, key),
-                  onRemove: () => widget.onRoute(
-                    key == 'sort'
-                        ? listRoute.without('sort').without('order')
-                        : listRoute.without(key),
-                  ),
-                ),
           ],
         ),
         if (search && _registry)
@@ -641,18 +645,9 @@ class _MissionsPageState extends State<MissionsPage> {
     );
   }
 
-  /// A chip's words: a door by its own name, anything else as every page says it.
-  static String _doorLabel(OoRoute route, String key) {
-    for (final (_, label, field, word) in _doors) {
-      if (field == key && route[key] == word) return label;
-    }
-    return routeFieldLabel(route, key);
-  }
-
-  static const _doors = [
-    ('missions-chip-mine', 'Mine', 'mine', 'true'),
-    ('missions-chip-moneypenny', 'Queued by Moneypenny', 'via', 'moneypenny'),
-    ('missions-chip-assistant', 'Queued by an assistant', 'via', 'assistant'),
+  static final _doors = [
+    for (final MapEntry(key: (field, word), value: label) in routeDoors.entries)
+      ('missions-chip-${word == 'true' ? field : word}', label, field, word),
   ];
 
   /// "Mine", "Queued by Moneypenny" and "Queued by an assistant": which Missions the person
