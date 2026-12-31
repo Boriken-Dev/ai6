@@ -609,6 +609,7 @@ pub struct AccountPool {
     accounts: BTreeMap<String, Account>,
     login_command: Vec<String>,
     named_only: bool,
+    outside_operations: bool,
     inline_credentials: bool,
     credential_scope: Option<String>,
     assistant_network: Option<NetworkPolicy>,
@@ -627,6 +628,7 @@ impl AccountPool {
             accounts: BTreeMap::new(),
             login_command: vec!["codex".to_owned()],
             named_only: false,
+            outside_operations: false,
             inline_credentials: false,
             credential_scope: None,
             assistant_network: None,
@@ -706,6 +708,19 @@ impl AccountPool {
     /// Whether only an Agent or route that names the pool draws from it.
     pub fn is_named_only(&self) -> bool {
         self.named_only
+    }
+
+    /// Also serves what is in no Operation, M and the Stations' own charges, beside the Operations
+    /// the pool names. A pool that names none serves them already.
+    #[must_use]
+    pub fn outside_operations(mut self, served: bool) -> Self {
+        self.outside_operations = served;
+        self
+    }
+
+    /// Whether the pool says it also serves what is in no Operation.
+    pub fn is_open_outside_operations(&self) -> bool {
+        self.outside_operations
     }
 
     /// Opens the pool only to Operations matching one of these globs.
@@ -794,10 +809,10 @@ impl AccountPool {
     }
 
     /// Whether the globs admit `operation`, by its ID or the ID of any Operation it is
-    /// subordinate to (`ancestors`); a Mission outside any Operation is admitted only by a
-    /// pool open to every Operation.
+    /// subordinate to (`ancestors`); work outside any Operation is admitted only by a pool open
+    /// to every Operation or [`AccountPool::outside_operations`].
     pub fn admits(&self, operation: Option<&str>, ancestors: &[String]) -> bool {
-        if self.operations.is_empty() {
+        if self.operations.is_empty() || (operation.is_none() && self.outside_operations) {
             return true;
         }
         operation.is_some_and(|operation| {

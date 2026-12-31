@@ -101,10 +101,11 @@ impl Judge {
         Ok(true)
     }
 
-    /// What adding an account to a pool open to `globs` takes. A pattern stands for the Operations it matches now, and
-    /// one that matches none for every Operation, since what it will match cannot be told.
-    pub(super) fn to_add(&self, globs: &[String]) -> Vec<Right> {
-        if globs.is_empty() {
+    /// What adding an account to a pool open to `globs`, and with `outside` to what is in no Operation, takes. A
+    /// pattern stands for the Operations it matches now, and one that matches none for every Operation, since what it
+    /// will match cannot be told. M and the Stations' charges serve every Operation, so serving them takes every one.
+    pub(super) fn to_add(&self, globs: &[String], outside: bool) -> Vec<Right> {
+        if globs.is_empty() || outside {
             return vec![Right::EveryPool];
         }
         let mut rights = BTreeSet::new();

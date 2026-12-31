@@ -3312,7 +3312,7 @@ pub(super) fn run_json(record: &RunRecord, limits: &RunLimits) -> io::Result<Vec
 }
 
 impl FileRegistry {
-    fn write_run(&self, path: &std::path::Path, record: &RunRecord) -> io::Result<()> {
+    pub(super) fn write_run(&self, path: &std::path::Path, record: &RunRecord) -> io::Result<()> {
         self.write_atomic(path, &run_json(record, &self.current_limits().runs)?)
     }
 }

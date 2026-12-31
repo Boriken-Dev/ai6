@@ -1205,6 +1205,9 @@ struct RawPool {
     named_only: bool,
     #[serde(default)]
     #[map(default)]
+    outside_operations: bool,
+    #[serde(default)]
+    #[map(default)]
     allow_inline_credentials: bool,
     /// The scope whose key seals a credential written in the record; `global` when unset.
     credential_scope: Option<String>,
@@ -1250,6 +1253,20 @@ struct RawAccount {
     #[serde(default)]
     #[map(default)]
     logout_command: Vec<String>,
+}
+
+/// The pool `id` as the stored record `definition` declares it.
+///
+/// # Errors
+///
+/// A sentence when the record does not read as a pool.
+pub fn account_pool(
+    id: &str,
+    definition: &crate::directorates::m::config::StoredRecord,
+) -> Result<AccountPool, String> {
+    RawPool::from_value(definition.value())
+        .map_err(|error| error.to_string())?
+        .into_pool(id.to_owned())
 }
 
 /// The keys of a stored `pool` record that a policy judges.
@@ -1452,6 +1469,7 @@ impl RawPool {
         let mut pool = AccountPool::new(&id, self.handler)
             .operations(self.operations)
             .named_only(self.named_only)
+            .outside_operations(self.outside_operations)
             .inline_credentials(self.allow_inline_credentials)
             .assistant_network(self.assistant_network, self.assistant_allowed_hosts);
         if let Some(scope) = self.credential_scope.filter(|scope| !scope.is_empty()) {
@@ -1533,6 +1551,8 @@ struct RawSecret {
     key: Option<String>,
     /// Where a secret the gateway made from a credential written in a record came from ([`secret_use::SecretPlace`]).
     moved_from: Option<String>,
+    /// The place a moved secret's name was made for, when a rename has since moved it: the gateway's alone.
+    made_for: Option<String>,
     /// The other places a person with the right to a moved credential named it ([`secret_use::SecretPlace`]).
     #[serde(default)]
     #[map(default)]

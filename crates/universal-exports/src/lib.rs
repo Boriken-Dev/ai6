@@ -4,6 +4,7 @@
 #![warn(missing_docs)]
 
 mod access_admin;
+mod account_names;
 mod account_pins;
 mod account_sign_in;
 mod accounts;

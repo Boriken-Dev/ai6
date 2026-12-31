@@ -6,6 +6,7 @@
 //! `{ secret = ... }` rewrite, and the `[secret.<name>]` record that reads the value back and marks where it
 //! came from ([`SecretPlace`], which gives the moved value's name too).
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use guatiao::{List, Map, TryAsMut, TryAsRef, Value};
@@ -213,13 +214,13 @@ pub struct MovedRef {
 fn references(
     map: &Map,
     path: &mut Vec<String>,
-    account: &str,
-    pool: &str,
+    (pool, account): (&str, &str),
+    renamed: &BTreeMap<String, SecretPlace>,
     out: &mut Vec<MovedRef>,
 ) {
     for entry in map.iter() {
         path.push(entry.key().to_owned());
-        reference_in(entry.value(), path, account, pool, out);
+        reference_in(entry.value(), path, (pool, account), renamed, out);
         path.pop();
     }
 }
@@ -228,8 +229,8 @@ fn references(
 fn reference_in(
     value: &Value,
     path: &mut Vec<String>,
-    account: &str,
-    pool: &str,
+    (pool, account): (&str, &str),
+    renamed: &BTreeMap<String, SecretPlace>,
     out: &mut Vec<MovedRef>,
 ) {
     if let Some(inner) = TryAsRef::<Map>::try_as_ref(value) {
@@ -237,7 +238,11 @@ fn reference_in(
             && let Some(secret) = text_of(inner, "secret")
         {
             let key = path.join(".");
-            if SecretPlace::of_account("", pool, account, &key).is_sealed_name(secret) {
+            let here = SecretPlace::of_account("", pool, account, &key);
+            let moved_here = renamed.get(secret).is_some_and(|place| {
+                place.record == here.record && place.key == here.key && place.steps == here.steps
+            });
+            if moved_here || here.is_sealed_name(secret) {
                 out.push(MovedRef {
                     account: account.to_owned(),
                     key,
@@ -245,12 +250,12 @@ fn reference_in(
                 });
             }
         } else {
-            references(inner, path, account, pool, out);
+            references(inner, path, (pool, account), renamed, out);
         }
     } else if let Some(list) = TryAsRef::<List>::try_as_ref(value) {
         for (at, entry) in list.iter().enumerate() {
             path.push(at.to_string());
-            reference_in(entry, path, account, pool, out);
+            reference_in(entry, path, (pool, account), renamed, out);
             path.pop();
         }
     }
@@ -258,12 +263,19 @@ fn reference_in(
 
 /// The secrets the pool record `definition` of `pool` names, each in the setting whose [`SecretPlace::sealed_name`] shape
 /// it has: the moved values a later write replaces. A secret a person named, or one made for another setting or pool, is
-/// not one of them. Whether it was made by the gateway is the record's `moved_from`, which the caller checks.
-pub fn moved_secrets(definition: &StoredRecord, pool: &str) -> Vec<MovedRef> {
+/// not one of them. A value a rename moved keeps the name it was made with: `renamed` gives each such secret the place
+/// it is the credential of now. Whether it was made by the gateway is the record's `moved_from`, which the caller
+/// checks.
+pub fn moved_secrets(
+    definition: &StoredRecord,
+    pool: &str,
+    renamed: &BTreeMap<String, SecretPlace>,
+) -> Vec<MovedRef> {
     let mut found = Vec::new();
     for (account, body) in accounts(definition) {
         if let Some(settings) = body.get("settings").and_then(TryAsRef::<Map>::try_as_ref) {
-            references(settings, &mut Vec::new(), account, pool, &mut found);
+            let held = (pool, account);
+            references(settings, &mut Vec::new(), held, renamed, &mut found);
         }
     }
     found
@@ -301,6 +313,21 @@ pub struct PoolSealing {
     pub scope: String,
     /// The pool's `operations`.
     pub operations: Vec<String>,
+    /// The pool's `outside_operations`.
+    pub outside_operations: bool,
+}
+
+impl PoolSealing {
+    /// The Operations a secret of the pool may be leased to: [`plain_operations`], and none when
+    /// the pool also serves what is in no Operation, which a limit to Operations would shut out.
+    #[must_use]
+    pub fn secret_operations(&self) -> Vec<String> {
+        if self.outside_operations {
+            Vec::new()
+        } else {
+            plain_operations(&self.operations)
+        }
+    }
 }
 
 /// What the pool record `definition` says about moving credentials; `None` for a record that is no readable pool.
@@ -313,6 +340,7 @@ pub fn pool_sealing(definition: &StoredRecord) -> Option<PoolSealing> {
             .filter(|scope| !scope.is_empty())
             .unwrap_or_else(|| "global".to_owned()),
         operations: raw.operations,
+        outside_operations: raw.outside_operations,
     })
 }
 
@@ -512,7 +540,7 @@ mod tests {
             json!({"host": "h1", "password": {"secret": names[2]}})
         );
         // The moved values are found where they now stand, so a later write replaces them.
-        let mut moved: Vec<String> = moved_secrets(&record, "p")
+        let mut moved: Vec<String> = moved_secrets(&record, "p", &BTreeMap::new())
             .into_iter()
             .map(|moved| format!("{}={}", moved.key, moved.secret))
             .collect();
@@ -589,7 +617,7 @@ mod tests {
         let mut record = pool(json!({"api_key": PLANTED, "base_url": {"secret": "named-by-hand"}}));
         rewrite(&mut record, &at_key("gw"), &one);
         assert_eq!(
-            moved_secrets(&record, "p"),
+            moved_secrets(&record, "p", &BTreeMap::new()),
             vec![MovedRef {
                 account: "gw".to_owned(),
                 key: "api_key".to_owned(),
@@ -597,7 +625,7 @@ mod tests {
             }],
             "a secret a person named is not a moved one"
         );
-        assert!(moved_secrets(&record, "other").is_empty());
+        assert!(moved_secrets(&record, "other", &BTreeMap::new()).is_empty());
     }
 
     #[test]
@@ -616,11 +644,11 @@ mod tests {
         assert!(!place("a", "b.c", "other").is_sealed_name(&of_dotted_pool));
         let mut record = pool(json!({"api_key": PLANTED}));
         rewrite(&mut record, &at_key("gw"), &of_dotted_pool);
-        assert!(moved_secrets(&record, "a").is_empty());
+        assert!(moved_secrets(&record, "a", &BTreeMap::new()).is_empty());
         // A name made for another account is not this account's, though the pool is the same.
         let other_account = sealed_name("p", "other", "api_key");
         rewrite(&mut record, &at_key("gw"), &other_account);
-        assert!(moved_secrets(&record, "p").is_empty());
+        assert!(moved_secrets(&record, "p", &BTreeMap::new()).is_empty());
     }
 
     #[test]

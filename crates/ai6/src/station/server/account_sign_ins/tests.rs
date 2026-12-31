@@ -247,7 +247,9 @@ fn order(service: &str, method: &str) -> SignInOrder {
         account: "work".to_owned(),
         operation: "G".to_owned(),
         operations: vec!["G".to_owned()],
+        outside_operations: false,
         judged: None,
+        judged_outside: false,
         stations: Vec::new(),
         runs: Some(2),
         again: false,
@@ -722,6 +724,7 @@ fn a_pool_that_changed_meanwhile_takes_no_account_and_the_login_is_taken_back() 
             &account,
             "claude",
             &operations,
+            false,
             None,
             stand_in("claude"),
         )
@@ -779,6 +782,7 @@ fn a_station_that_stopped_between_sealing_and_recording_takes_the_login_back() {
         &recorded,
         "codex",
         &operations,
+        false,
         None,
         stand_in("codex"),
     );

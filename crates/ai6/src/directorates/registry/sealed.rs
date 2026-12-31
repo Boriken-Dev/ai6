@@ -346,6 +346,18 @@ impl FileRegistry {
             Err(error) => Err(error),
         }
     }
+
+    /// Puts the value `from`, if there is one, under `to`, with its copies and its revision. The
+    /// caller holds the lock.
+    pub(super) fn move_sealed(&self, from: &str, to: &str) -> io::Result<()> {
+        let Some(mut record) = self.read_sealed(from)? else {
+            return Ok(());
+        };
+        record.name = to.to_owned();
+        let bytes = sealed_bytes(&record, &self.current_limits().accounts)?;
+        self.write_atomic(&self.sealed_dir().join(file_name(to)), &bytes)?;
+        fs::remove_file(self.sealed_dir().join(file_name(from)))
+    }
 }
 
 impl SealedStore for FileRegistry {

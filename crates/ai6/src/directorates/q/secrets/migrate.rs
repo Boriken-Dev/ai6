@@ -40,13 +40,14 @@ const ROTATE_NOTE: &str = "the value sat in a file, and the file, its backups an
 
 /// The keys of a `[secret.<name>]` record that say how a Run is given the secret, and which records may name it,
 /// rather than where it is read from: they stay as they were.
-const KEPT: [&str; 7] = [
+const KEPT: [&str; 8] = [
     "env",
     "green_ink",
     "kinds",
     "targets",
     "operations",
     "moved_from",
+    "made_for",
     "named_by",
 ];
 

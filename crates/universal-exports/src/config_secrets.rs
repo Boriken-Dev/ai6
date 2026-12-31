@@ -218,10 +218,11 @@ pub(crate) fn keep_redacted_pool(
     pool: &str,
     stored: &StoredRecord,
     reports: &ai6::providers::Reports,
+    renamed: &BTreeMap<String, ai6::directorates::q::secret_use::SecretPlace>,
 ) -> Result<(), Diverted> {
     let held: BTreeMap<String, &Map> = accounts(stored).collect();
-    let moved = moved_secrets(stored, pool);
-    let kept_moved: Vec<_> = moved_secrets(definition, pool)
+    let moved = moved_secrets(stored, pool, renamed);
+    let kept_moved: Vec<_> = moved_secrets(definition, pool, renamed)
         .into_iter()
         .filter(|sent| moved.contains(sent))
         .collect();
@@ -1862,13 +1863,13 @@ mod tests {
         let stored = pool_record();
         let mut sent = pool_record();
         redact_pool(&mut sent, &reports);
-        keep_redacted_pool(&mut sent, "gw", &stored, &reports).unwrap();
+        keep_redacted_pool(&mut sent, "gw", &stored, &reports, &BTreeMap::new()).unwrap();
         assert_eq!(as_json(&sent), as_json(&stored));
         // Whatever the placeholder stands for is put back, a plain setting a read showed as one included.
         let mut sent = as_json(&stored);
         sent["account"]["keyed"]["settings"]["base_url"] = json!("<redacted>");
         let mut sent = crate::rec(sent);
-        keep_redacted_pool(&mut sent, "gw", &stored, &reports).unwrap();
+        keep_redacted_pool(&mut sent, "gw", &stored, &reports, &BTreeMap::new()).unwrap();
         assert_eq!(
             as_json(&sent)["account"]["keyed"]["settings"]["base_url"],
             "http://gateway.example"
@@ -1879,7 +1880,7 @@ mod tests {
         let mut json = as_json(&changed);
         json["account"]["keyed"]["settings"]["api_key"] = json!("a-new-value");
         let mut changed = crate::rec(json);
-        keep_redacted_pool(&mut changed, "gw", &stored, &reports).unwrap();
+        keep_redacted_pool(&mut changed, "gw", &stored, &reports, &BTreeMap::new()).unwrap();
         assert_eq!(
             as_json(&changed)["account"]["keyed"]["settings"]["api_key"],
             "a-new-value"

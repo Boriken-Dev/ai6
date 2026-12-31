@@ -172,7 +172,7 @@ fn settle(
 ) -> Result<(Settled, Vec<Right>), Refusal> {
     let globs = |record: &StoredRecord| {
         pool_sealing(record)
-            .map(|pool| pool.operations)
+            .map(|pool| (pool.operations, pool.outside_operations))
             .ok_or_else(|| invalid("The pool's record cannot be read."))
     };
     let find = |pool: &str| stored.iter().find(|(id, _)| id == pool).map(|(_, r)| r);
@@ -192,7 +192,11 @@ fn settle(
             .transpose()?;
         // A pool they may not know of answers as one there is not.
         let open = match open {
-            Some(open) if judge.sees(&open)? || judge.holds(&judge.to_add(&open))? => open,
+            Some((open, outside))
+                if judge.sees(&open)? || judge.holds(&judge.to_add(&open, outside))? =>
+            {
+                (open, outside)
+            }
             _ => {
                 return Err(Refusal::new(
                     "not_found",
@@ -200,17 +204,27 @@ fn settle(
                 ));
             }
         };
-        rights.extend(judge.to_add(&open));
+        rights.extend(judge.to_add(&open.0, open.1));
         (pool, account, Vec::new(), Some(open))
     } else {
         let wanted = wanted_operations(judge, &asked)?;
         let pool = match &asked.pool {
             Some(pool) => pool.clone(),
-            None => default_pool(judge, &asked.service, method, &wanted, &stored)?,
+            None => default_pool(
+                judge,
+                &asked.service,
+                method,
+                &wanted,
+                asked.outside_operations,
+                &stored,
+            )?,
         };
         let record = find(&pool);
         let open = record.map(&globs).transpose()?;
-        rights.extend(judge.to_add(open.as_ref().unwrap_or(&wanted)));
+        rights.extend(match &open {
+            Some((open, outside)) => judge.to_add(open, *outside),
+            None => judge.to_add(&wanted, asked.outside_operations),
+        });
         let taken = record.map(account_names).unwrap_or_default();
         let account = match &asked.account {
             Some(account) => account.clone(),
@@ -263,6 +277,7 @@ fn settle(
             &AccountRef::new(&pool, &account),
             handler,
             &operations,
+            asked.outside_operations,
             asked.runs,
             stand_in(handler),
         );
@@ -270,7 +285,11 @@ fn settle(
     };
     let operation = asked.operation.unwrap_or_else(|| {
         // A pool open to one Operation is that Operation's.
-        match judged.as_deref().unwrap_or(&operations) {
+        match judged
+            .as_ref()
+            .map_or(&operations, |(open, _)| open)
+            .as_slice()
+        {
             [only] if judge.knows(only) => only.clone(),
             _ => String::new(),
         }
@@ -285,7 +304,9 @@ fn settle(
         account,
         operation,
         operations,
-        judged,
+        outside_operations: asked.outside_operations,
+        judged_outside: judged.as_ref().is_some_and(|(_, outside)| *outside),
+        judged: judged.map(|(open, _)| open),
         stations: asked.stations,
         runs: asked.runs,
         again: asked.again,
@@ -325,6 +346,7 @@ fn default_pool(
     service: &str,
     method: &SignInEntry,
     wanted: &[String],
+    outside: bool,
     stored: &[(String, StoredRecord)],
 ) -> Result<String, Refusal> {
     let wanted: BTreeSet<&String> = wanted.iter().filter(|id| *id != EVERY_OPERATION).collect();
@@ -335,8 +357,9 @@ fn default_pool(
         };
         let handler = record.get_str("handler").unwrap_or_default();
         if pool.operations.iter().collect::<BTreeSet<_>>() == wanted
+            && (pool.operations.is_empty() || pool.outside_operations == outside)
             && method.handlers.iter().any(|takes| takes == handler)
-            && judge.holds(&judge.to_add(&pool.operations))?
+            && judge.holds(&judge.to_add(&pool.operations, pool.outside_operations))?
         {
             fits.insert(id.as_str());
         }

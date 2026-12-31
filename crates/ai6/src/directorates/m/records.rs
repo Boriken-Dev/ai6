@@ -408,7 +408,7 @@ impl ConfigRecord {
             )),
             Self::Pool => built::<PoolForm>(named(
                 "Pool name",
-                "What routes and Agents choose this pool by. It cannot be changed later.",
+                "What routes and Agents choose this pool by. The Accounts page renames it.",
             )),
             Self::Unex => built::<crate::directorates::m::config::UnexRecord>(the_one(
                 "Universal Exports settings",

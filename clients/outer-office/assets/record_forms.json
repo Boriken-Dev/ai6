@@ -8723,6 +8723,15 @@
           "description": "The pool setting a credential was moved from, as `pool:<pool>/<account>/<setting>`: the gateway sets it.",
           "x-advanced": true
         },
+        "made_for": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "title": "Made for",
+          "description": "The pool setting a moved credential's name was made for, when a rename has moved it since: the gateway sets it.",
+          "x-advanced": true
+        },
         "named_by": {
           "type": "array",
           "items": {
@@ -8846,6 +8855,12 @@
           "title": "Operations",
           "description": "The Operations that may draw from it; any when empty.",
           "default": []
+        },
+        "outside_operations": {
+          "type": "boolean",
+          "title": "Also M and the Stations' own charges",
+          "description": "Also lets M and the Stations' own charges draw from it: they are in no Operation, so a pool that names Operations serves them only with this.",
+          "default": false
         },
         "strategy": {
           "anyOf": [
@@ -9123,7 +9138,7 @@
     },
     "key": {
       "title": "Pool name",
-      "description": "What routes and Agents choose this pool by. It cannot be changed later."
+      "description": "What routes and Agents choose this pool by. The Accounts page renames it."
     }
   },
   "unex": {

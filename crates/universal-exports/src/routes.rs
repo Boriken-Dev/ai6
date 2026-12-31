@@ -399,6 +399,14 @@ impl Gateway {
                 "/v1/user/operations/{operation_id}/timeline",
                 get(timeline::operation_timeline),
             )
+            .route(
+                "/v1/user/pools/{pool}/rename",
+                post(account_names::rename_pool),
+            )
+            .route(
+                "/v1/user/pools/{pool}/{account}/rename",
+                post(account_names::rename_account),
+            )
             .route("/v1/user/assistant/pools", get(pools::assistant_pools))
             .route(
                 "/v1/user/assistant/pools/{pool}/{account}/clear-limit",

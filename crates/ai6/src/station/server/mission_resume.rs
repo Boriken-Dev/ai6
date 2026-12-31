@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// The new name of the pool a launch names, once a rename has taken `launched` out of the configuration: the
+/// Run's record was renamed with it.
+fn renamed_pool(state: &DaemonState, mission_id: &str, launched: Option<&str>) -> Option<String> {
+    let catalog = state.station.credentials.catalog()?;
+    if catalog.pool(launched?).is_some() {
+        return None;
+    }
+    let run = state.intake.latest_run(mission_id).ok().flatten()?;
+    run.launch?.pool.filter(|pool| catalog.pool(pool).is_some())
+}
+
 /// The route `mission`'s resume runs on, for a routed `agent`: the one its Run ran on, while
 /// its harness is still held here or by a runner; otherwise by the resume rule
 /// ([`routes::for_resume`]), which may leave it on the route with room, move it, queue a new
@@ -16,7 +27,7 @@ fn resume_route(
     }
     let mission_id = mission.mission_id.as_str();
     let operation = mission.operation_id.as_deref();
-    let Some(manifest) = state
+    let Some(mut manifest) = state
         .missions
         .lock()
         .map_err(|_| internal_error())?
@@ -26,6 +37,15 @@ fn resume_route(
             "No durable AgentHandler settings are available to resume",
         ));
     };
+    if let Some(pool) = renamed_pool(state, mission_id, manifest.pool.as_deref()) {
+        manifest.pool = Some(pool);
+        state
+            .missions
+            .lock()
+            .map_err(|_| internal_error())?
+            .set_operation(mission_id, manifest.clone())
+            .map_err(|_| internal_error())?;
+    }
     let earlier = roster::RouteRef::new(
         manifest.handler_provider.clone(),
         manifest.model.clone(),

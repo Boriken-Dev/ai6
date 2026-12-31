@@ -267,9 +267,10 @@ pub use directorates::registry::assistant_log::{
 };
 pub use directorates::registry::backend::{
     AccessTokenStore, AccountStore, AgentRecordStore, AgentRoleStore, ApprovalStore,
-    AssistantLogStore, AuditStore, BriefStore, CableStore, ClearanceStore, Limited, LogbookStore,
-    LoginReachStore, QuarantineStore, RegistryBackend, RunContextStore, RunStore, SealedStore,
-    SleeperStore, SourceStore, StationStore, TimelineStore, UsageStore, VettingStore,
+    AssistantLogStore, AuditStore, BriefStore, CableStore, ClearanceStore, HeldLogin, Limited,
+    LogbookStore, LoginReachStore, QuarantineStore, RegistryBackend, RenameError, RenameStore,
+    Renaming, RunContextStore, RunStore, SealedStore, SleeperStore, SourceStore, StationStore,
+    TimelineStore, UsageStore, VettingStore,
 };
 pub use directorates::registry::bona_fides::{
     LibraryPin, Origin, PinCheck, PinSet, PluginProfile, Provenance, PublisherKey, Require,
