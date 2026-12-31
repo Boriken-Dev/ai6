@@ -160,9 +160,9 @@ pub const DEFAULT_RETIRE_WARNING_DAYS: u32 = 14;
 /// The Cables that may wake an Agent's Runs in an hour, by default.
 pub const DEFAULT_WAKES_PER_HOUR: u32 = 60;
 
-/// One way an Agent reaches its model: a handler, the name this source knows the model by, and an
-/// account source (`[[agent.<id>.route]]`). Identity stays the Agent's; routes of one Agent are
-/// meant to be one model, which AI6 does not check.
+/// One model an Agent may run on and the way to it: a handler, the name this source knows the model
+/// by, and an account source (`[[agent.<id>.route]]`). Identity stays the Agent's, whichever of its
+/// routes a Run takes.
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
@@ -3166,9 +3166,10 @@ pub(crate) struct AgentDefinition {
     )]
     #[map(default)]
     handler_settings: ChosenSettings,
-    /// Several ways to reach the model, each a handler, what that source calls the model and an
-    /// account source, in place of the handler above. What a route leaves out it takes from
-    /// here. Routes of one Agent are meant to be one model; AI6 does not check it.
+    /// The models it may run on and the ways to reach them, each a handler, what that source calls
+    /// the model and an account source, in place of the handler above. What a route leaves out it
+    /// takes from here. An Agent is a role: its routes may be different models of different makers,
+    /// and a Run takes one that has usage left.
     #[schema(title = "Routes", section = "harness", advanced)]
     #[map(default)]
     #[form(form = AgentRoute)]

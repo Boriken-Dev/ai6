@@ -98,7 +98,7 @@ An `[agent.<codename>]` record takes these keys. Its `budget` table is on the
 | `models` | none | **Models.** Several models it may run on, by the one handler: each Run takes the model whose account has the most quota left (see `balance`). One model is the same as `model`. Give it or `route`, not both; it needs a `handler`. |
 | `effort` | none | **Reasoning effort.** How hard the model thinks, in the harness's own words, such as high. |
 | `handler_settings` | none | **Handler settings.** Settings for the handler, as its documentation describes them. Most handlers take none. |
-| `route` | none | **Routes.** Several ways to reach the model, each a handler, what that source calls the model and an account source, in place of the handler above. What a route leaves out it takes from here. Routes of one Agent are meant to be one model; AI6 does not check it. |
+| `route` | none | **Routes.** The models it may run on and the ways to reach them, each a handler, what that source calls the model and an account source, in place of the handler above. What a route leaves out it takes from here. An Agent is a role: its routes may be different models of different makers, and a Run takes one that has usage left. |
 | `balance` | `headroom` | **Balance between routes.** How it chooses among its routes: one way, or several in order, each settling the ties the ones before it left. |
 | `roles` | none | **Roles.** The Mission roles it can take. |
 | `clearance` | `field` | **Clearance.** The most it may do on its own. |

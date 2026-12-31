@@ -1210,8 +1210,8 @@ ago first. An account that reports no use counts as `[accounts] unknown_use_perm
 default, here as in a pool. `[placement] spread = false` in the `station` record leaves them in codename order.
 
 Identity stays the Agent's: its codename, roles, clearance, tags and Cables do not change with the
-route. Routes of one Agent are meant to be one model. AI6 does not check that, as it does not check
-a model at all; an Agent that needs another model's behaviour is another Agent.
+route. An Agent is a role, and its routes may be different models of different makers: list the ones
+good enough for its work, and a Run takes one that has usage left.
 
 - **Which routes count**: a route counts when its handler is available on this Station, it can hold
   the Run's clearance (the `acp` handler cannot hold `desk` without `unconfined_desk`), what it
