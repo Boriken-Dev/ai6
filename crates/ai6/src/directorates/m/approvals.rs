@@ -563,9 +563,46 @@ impl PartialEq for GreenInkPolicy {
 static DEFAULT_MATCHERS: LazyLock<Vec<GlobMatcher>> =
     LazyLock::new(|| compile(&DEFAULT_PROTECTED.map(str::to_owned)).unwrap_or_default());
 
+fn default_preset() -> GreenInkPreset {
+    GreenInkPreset::Strict
+}
+
+/// The lists [`GreenInkPolicy::default`] holds, named once for the schema.
+/// Reading a record leaves an omitted key unset.
+fn default_requesters() -> Vec<ClearanceLevel> {
+    let policy = GreenInkPolicy::default();
+    ClearanceLevel::ALL
+        .into_iter()
+        .filter(|level| policy.requesters.contains(&ai6_diptel::word_of(level)))
+        .collect()
+}
+
+fn default_protected() -> Vec<String> {
+    GreenInkPolicy::default().protected
+}
+
+fn default_deny() -> Vec<String> {
+    GreenInkPolicy::default().deny
+}
+
+fn default_park() -> Vec<String> {
+    GreenInkPolicy::default().park
+}
+
+fn default_charge_decides() -> Vec<String> {
+    GreenInkPolicy::default()
+        .charge_decides
+        .into_iter()
+        .collect()
+}
+
+fn default_person() -> Vec<String> {
+    GreenInkPolicy::default().person.into_iter().collect()
+}
+
 impl Default for GreenInkPolicy {
     fn default() -> Self {
-        Self::preset(GreenInkPreset::Strict)
+        Self::preset(default_preset())
     }
 }
 
@@ -731,57 +768,67 @@ impl GreenInkPolicy {
 )]
 #[map(deny_unknown_fields)]
 pub struct GreenInkDefinition {
-    /// A starting point the values below are laid over. Default: `strict`.
-    #[schema(title = "Starting point")]
+    /// A starting point the values below are laid over.
+    #[schema(title = "Starting point", default = Some(default_preset()))]
     preset: Option<GreenInkPreset>,
     /// More kinds of step that wait for a person, beside the built-in ones.
     #[schema(title = "More kinds of step")]
     kinds: Option<Vec<String>>,
-    /// The clearances whose Agents may ask. Default: `field`, `00`.
-    #[schema(title = "Who may ask")]
+    /// The clearances whose Agents may ask.
+    #[schema(title = "Who may ask", default = Some(default_requesters()))]
     requesters: Option<Vec<ClearanceLevel>>,
     /// For each clearance (desk, field or 00), the kinds of step it takes without asking.
     /// Default: the preset's. `strict` names none; `licensed` lets `00` push, merge and close
     /// linked issues.
     #[schema(title = "Without asking")]
     unattended: Option<BTreeMap<String, Vec<String>>>,
-    /// Branch patterns a push to which always waits for a person, such as main. Default:
-    /// `refs/heads/main`, `refs/heads/master`, `refs/heads/release/*` and `refs/tags/*`.
-    #[schema(title = "Protected branches")]
+    /// Branch patterns a push to which always waits for a person, such as main.
+    #[schema(title = "Protected branches", default = Some(default_protected()))]
     protected: Option<Vec<String>>,
     /// How long a request waits for a decision before it expires as refused.
-    #[schema(title = "A request waits", format = "seconds", default = Some(DEFAULT_REQUEST_TTL.as_secs()))]
+    #[schema(
+        title = "A request waits",
+        format = "seconds",
+        default = Some(GreenInkPolicy::default().request_ttl().as_secs())
+    )]
     request_ttl_secs: Option<u64>,
     /// How long an approval covers its step when the signer does not choose. A standing Mission
     /// whose windows are further apart than this loses the approval before it can spend it.
-    #[schema(title = "An approval lasts", format = "seconds", default = Some(DEFAULT_APPROVAL_TTL.as_secs()))]
+    #[schema(
+        title = "An approval lasts",
+        format = "seconds",
+        default = Some(GreenInkPolicy::default().approval_ttl().as_secs())
+    )]
     approval_ttl_secs: Option<u64>,
-    /// Group open requests by Mission incident or by exact step. Default: incident.
-    #[schema(title = "Coalesce requests")]
+    /// Group open requests by Mission incident or by exact step.
+    #[schema(title = "Coalesce requests", default = Some(GreenInkPolicy::default().coalesce()))]
     coalesce: Option<GreenInkCoalesce>,
     /// Pause further attempts on the Mission's route while a decision waits for a person.
-    #[schema(title = "Pause the Mission route", default = Some(true))]
+    #[schema(title = "Pause the Mission route", default = Some(GreenInkPolicy::default().pause_lane()))]
     pause_lane: Option<bool>,
     /// Refuse an `issue-close`, `issue-assign` or `issue-comment` request for an issue the
     /// Mission is not linked to. Off, any well-formed issue is filed, linked or not.
-    #[schema(title = "Refuse issues the Mission is not linked to", default = Some(true))]
+    #[schema(
+        title = "Refuse issues the Mission is not linked to",
+        default = Some(GreenInkPolicy::default().check_issue_links())
+    )]
     check_issue_links: Option<bool>,
     /// Steps refused outright, each as `KIND PATTERN` (a glob on the target; a pushed or
     /// released ref is matched by its full name), such as `release refs/tags/v0.*`. No request
     /// is filed for one.
-    #[schema(title = "Steps refused outright")]
+    #[schema(title = "Steps refused outright", default = Some(default_deny()))]
     deny: Option<Vec<String>>,
     /// Steps that always wait for a person, each as `KIND PATTERN`: no clearance, unattended
     /// list or class authorisation lets one through.
-    #[schema(title = "Steps that always wait for a person")]
+    #[schema(title = "Steps that always wait for a person", default = Some(default_park()))]
     park: Option<Vec<String>>,
-    /// The kinds of step the Operation's charge decides, audited, without a person. Default: every
-    /// built-in kind but `clearance`. `[]` leaves every request for a person.
-    #[schema(title = "Kinds its charge decides")]
+    /// The kinds of step the Operation's charge decides, audited, without a person. `[]` leaves
+    /// every request for a person.
+    #[schema(title = "Kinds its charge decides", default = Some(default_charge_decides()))]
     charge_decides: Option<Vec<String>>,
     /// The kinds of step this Operation asks a person for although its charge could decide them,
     /// such as `release`. The Operation's rules say so, AI6 enforces it and the charge reads it.
-    #[schema(title = "Kinds a person decides")]
+    #[schema(title = "Kinds a person decides", default = Some(default_person()))]
     person: Option<Vec<String>>,
 }
 
@@ -795,7 +842,7 @@ impl GreenInkDefinition {
     /// unattended kind the Operation does not govern, a pattern that is not a glob, or a zero
     /// request lifetime.
     pub fn resolve(&self) -> Result<GreenInkPolicy, String> {
-        let mut policy = GreenInkPolicy::preset(self.preset.unwrap_or(GreenInkPreset::Strict));
+        let mut policy = GreenInkPolicy::preset(self.preset.unwrap_or_else(default_preset));
         if let Some(coalesce) = self.coalesce {
             policy.coalesce = coalesce;
         }
@@ -1390,5 +1437,106 @@ mod tests {
             let message = bad.resolve().unwrap_err();
             assert!(message.contains(named), "{text}: {message}");
         }
+    }
+
+    fn schema_default(key: &str) -> Option<guatiao::Value> {
+        let section = "record.operation.green_ink";
+        let node = crate::settings::schema(section).unwrap_or_else(|| panic!("no {section}"));
+        let fields =
+            crate::settings::fields(&node).unwrap_or_else(|| panic!("{section} is not a table"));
+        fields
+            .into_iter()
+            .find(|field| field.key() == key)
+            .unwrap_or_else(|| panic!("{section} has no {key}"))
+            .default()
+            .cloned()
+    }
+
+    #[test]
+    fn the_schema_defaults_are_the_policy_defaults() {
+        use guatiao::{FromValue, ToValue};
+
+        let policy = GreenInkPolicy::default();
+        let preset =
+            GreenInkPreset::from_value(schema_default("preset").as_ref().unwrap()).unwrap();
+        assert_eq!(GreenInkPolicy::preset(preset), policy);
+        let ordered: Vec<_> = ClearanceLevel::ALL
+            .into_iter()
+            .map(|level| ai6_diptel::word_of(&level))
+            .filter(|word| policy.requesters.contains(word.as_str()))
+            .collect();
+        assert_eq!(
+            default_requesters()
+                .iter()
+                .map(ai6_diptel::word_of)
+                .collect::<Vec<_>>(),
+            ordered
+        );
+        let same = |key: &str, value: guatiao::Value| {
+            assert_eq!(schema_default(key).unwrap(), value, "{key}");
+        };
+        same("requesters", default_requesters().to_value().unwrap());
+        same("protected", policy.protected.to_value().unwrap());
+        same(
+            "request_ttl_secs",
+            policy.request_ttl().as_secs().to_value().unwrap(),
+        );
+        same(
+            "approval_ttl_secs",
+            policy.approval_ttl().as_secs().to_value().unwrap(),
+        );
+        same("coalesce", policy.coalesce().to_value().unwrap());
+        same("pause_lane", policy.pause_lane().to_value().unwrap());
+        same(
+            "check_issue_links",
+            policy.check_issue_links().to_value().unwrap(),
+        );
+        same("deny", policy.deny.to_value().unwrap());
+        same("park", policy.park.to_value().unwrap());
+        same(
+            "charge_decides",
+            policy
+                .charge_decides
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .to_value()
+                .unwrap(),
+        );
+        same(
+            "person",
+            policy
+                .person
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .to_value()
+                .unwrap(),
+        );
+        assert!(schema_default("kinds").is_none());
+        assert!(schema_default("unattended").is_none());
+    }
+
+    #[test]
+    fn a_record_that_names_one_value_keeps_the_policy_for_the_rest() {
+        let definition: GreenInkDefinition =
+            crate::directorates::m::records::from_toml("coalesce = \"step\"\n").unwrap();
+        assert_eq!(definition.coalesce, Some(GreenInkCoalesce::Step));
+        assert!(definition.preset.is_none());
+        assert!(definition.kinds.is_none());
+        assert!(definition.requesters.is_none());
+        assert!(definition.unattended.is_none());
+        assert!(definition.protected.is_none());
+        assert!(definition.request_ttl_secs.is_none());
+        assert!(definition.approval_ttl_secs.is_none());
+        assert!(definition.pause_lane.is_none());
+        assert!(definition.check_issue_links.is_none());
+        assert!(definition.deny.is_none());
+        assert!(definition.park.is_none());
+        assert!(definition.charge_decides.is_none());
+        assert!(definition.person.is_none());
+        let mut expected = GreenInkPolicy::default();
+        expected.coalesce = GreenInkCoalesce::Step;
+        assert_eq!(definition.resolve().unwrap(), expected);
     }
 }

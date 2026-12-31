@@ -534,15 +534,15 @@ replaces that clearance's list.
 | `kinds` | none | **More kinds of step.** More kinds of step that wait for a person, beside the built-in ones. |
 | `requesters` | `field`, `00` | **Who may ask.** The clearances whose Agents may ask. |
 | `unattended` | see meaning | **Without asking.** For each clearance (desk, field or 00), the kinds of step it takes without asking. Default: the preset's. `strict` names none; `licensed` lets `00` push, merge and close linked issues. |
-| `protected` | see meaning | **Protected branches.** Branch patterns a push to which always waits for a person, such as main. Default: `refs/heads/main`, `refs/heads/master`, `refs/heads/release/*` and `refs/tags/*`. |
+| `protected` | `refs/heads/main`, `refs/heads/master`, `refs/heads/release/*`, `refs/tags/*` | **Protected branches.** Branch patterns a push to which always waits for a person, such as main. |
 | `request_ttl_secs` | 86,400 (a day) | **A request waits.** How long a request waits for a decision before it expires as refused. |
 | `approval_ttl_secs` | 3,600 | **An approval lasts.** How long an approval covers its step when the signer does not choose. A standing Mission whose windows are further apart than this loses the approval before it can spend it. |
-| `coalesce` | incident | **Coalesce requests.** Group open requests by Mission incident or by exact step. |
+| `coalesce` | `incident` | **Coalesce requests.** Group open requests by Mission incident or by exact step. |
 | `pause_lane` | `true` | **Pause the Mission route.** Pause further attempts on the Mission's route while a decision waits for a person. |
 | `check_issue_links` | `true` | **Refuse issues the Mission is not linked to.** Refuse an `issue-close`, `issue-assign` or `issue-comment` request for an issue the Mission is not linked to. Off, any well-formed issue is filed, linked or not. |
 | `deny` | none | **Steps refused outright.** Steps refused outright, each as `KIND PATTERN` (a glob on the target; a pushed or released ref is matched by its full name), such as `release refs/tags/v0.*`. No request is filed for one. |
 | `park` | none | **Steps that always wait for a person.** Steps that always wait for a person, each as `KIND PATTERN`: no clearance, unattended list or class authorisation lets one through. |
-| `charge_decides` | see meaning | **Kinds its charge decides.** The kinds of step the Operation's charge decides, audited, without a person. Default: every built-in kind but `clearance`. `[]` leaves every request for a person. |
+| `charge_decides` | `delete`, `issue-assign`, `issue-close`, `issue-comment`, `merge`, `push`, `release`, `safe-house-delete` | **Kinds its charge decides.** The kinds of step the Operation's charge decides, audited, without a person. `[]` leaves every request for a person. |
 | `person` | none | **Kinds a person decides.** The kinds of step this Operation asks a person for although its charge could decide them, such as `release`. The Operation's rules say so, AI6 enforces it and the charge reads it. |
 <!-- schema:record.operation.green_ink:end -->
 
@@ -656,6 +656,7 @@ max_proposal_reviews_per_run_per_hour = 5  # 0 is no limit
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `enabled` | `true` | Check briefs before they are placed |
 | `max_brief_bytes` | `65536` | Largest brief text: a Source brief's quoted item, otherwise title and body. A larger brief is refused |
 | `max_per_hour` | `20` | Untrusted briefs passed per rolling hour; the next is held |
 | `max_per_source_per_hour` | `10` | The same, per Source |
@@ -668,6 +669,8 @@ max_proposal_reviews_per_run_per_hour = 5  # 0 is no limit
 | `review` | `untrusted` | Which briefs a qualified `chief-of-staff` Agent reviews before they are placed |
 | `max_proposal_reviews_per_hour` | `20` | Mission proposal reviews queued per rolling hour; the next proposal is held |
 | `max_proposal_reviews_per_run_per_hour` | `5` | The same, for the proposals of one Agent Run |
+| `charge_settles_held` | `true` | Let the Operation's charge settle the briefs held for a duplicate, the rate or work its tracker proves landed. Screening holds stay with a person |
+| `shipped_class_days` | `30` | How many days the class authorisations for proposals and issue creation that the Station ships last; 0 ships none |
 
 Untrusted briefs are a Source's items, Agents' Mission proposals, and any brief without a
 valid provenance (one dropped into the Registry queue by hand, or changed after it was
