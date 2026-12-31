@@ -216,6 +216,7 @@ pub(super) const DOCUMENTS: &[(&str, Newer)] = {
         ("flow", LOOSE),
         ("assistant-mcp-budget", LOOSE),
         ("device-generation", LOOSE),
+        ("account-sign-in", LOOSE),
     ]
 };
 
