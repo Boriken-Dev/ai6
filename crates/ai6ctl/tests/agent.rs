@@ -286,7 +286,7 @@ fn pairing_desk(identity: Identity, store: &Path) -> (SocketAddr, String) {
     let store = home::store(Some(store)).unwrap();
     thread::spawn(move || {
         loop {
-            let Ok(pending) = listener.next(Some(Duration::from_millis(50))) else {
+            let Ok(Some(pending)) = listener.next(Some(Duration::from_millis(50))) else {
                 continue;
             };
             let Ok(channel) = pending.handshake() else {

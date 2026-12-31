@@ -271,7 +271,7 @@ fn a_turn_that_failed_is_a_limit_when_the_plugin_says_so_and_a_failure_when_it_d
     );
     // No reason that is a limit: the failure the line said.
     feed(&shared, &failed_result());
-    shared.tell(ClaudeEvent::TurnEnd(TurnEnd::Failed("x".to_owned())));
+    shared.tell(ClaudeEvent::TurnEnd(TurnEnd::Failed("x".into())));
     assert_eq!(kinds(&shared), ["failed"]);
     // A Claude Code that exits before the plugin answers still reports the turn.
     shared.events.lock().unwrap().clear();

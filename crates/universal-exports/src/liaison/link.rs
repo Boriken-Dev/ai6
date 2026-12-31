@@ -2,6 +2,7 @@
 //! link that carries its A2A streams.
 
 use std::net::SocketAddr;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -166,9 +167,12 @@ impl LinkListener {
             .name("liaison-links".to_owned())
             .spawn(move || {
                 while !flag.load(Ordering::SeqCst) {
-                    let Ok(pending) = listener.next(Some(ACCEPT_POLL)) else {
-                        continue;
-                    };
+                    let pending =
+                        match crate::browser_link::accepted(listener.next(Some(ACCEPT_POLL))) {
+                            ControlFlow::Continue(Some(pending)) => pending,
+                            ControlFlow::Continue(None) => continue,
+                            ControlFlow::Break(()) => break,
+                        };
                     if !config.max_links.allows(links.load(Ordering::SeqCst) + 1) {
                         drop(pending);
                         continue;

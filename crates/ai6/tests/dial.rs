@@ -122,7 +122,7 @@ fn serve(
     let thread = thread::spawn(move || {
         let mut index = 0;
         while !done.load(Ordering::SeqCst) {
-            let Ok(pending) = listener.next(Some(Duration::from_millis(50))) else {
+            let Ok(Some(pending)) = listener.next(Some(Duration::from_millis(50))) else {
                 continue;
             };
             let Ok(channel) = pending.handshake() else {

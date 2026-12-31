@@ -108,7 +108,7 @@ impl Gateway {
             let (stop, enrolments, linked) = (stop.clone(), enrolments.clone(), linked.clone());
             thread::spawn(move || {
                 while !stop.load(Ordering::SeqCst) {
-                    let Ok(pending) = links.next(Some(Duration::from_millis(50))) else {
+                    let Ok(Some(pending)) = links.next(Some(Duration::from_millis(50))) else {
                         continue;
                     };
                     let (identity, enrolments, linked, stop) = (

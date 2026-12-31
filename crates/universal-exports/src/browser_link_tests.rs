@@ -6,7 +6,7 @@ use ai6_diptel::{FrameReceiver, IncomingFrame};
 use cabuya::auth::Identity;
 use cabuya::mux::{Mux, StreamEnd};
 use coqui_transport_web::websocket::{Dialer, Frames};
-use coqui_transport_web::{Dialer as _, Kind};
+use coqui_transport_web::{Dialer as _, Failure, Kind};
 use serde_json::{Value, json};
 
 const ORIGIN_URL: &str = "https://localhost";
@@ -836,4 +836,19 @@ async fn the_link_carries_the_largest_message_a_protocol_needs_and_each_stream_i
     .await
     .unwrap();
     server.abort();
+}
+
+#[test]
+fn an_accept_loop_goes_on_after_one_connections_failure_and_ends_with_its_listeners() {
+    let failed = |fault| {
+        accepted::<u8>(Err(ListenError {
+            fault,
+            failure: Failure::Permission,
+        }))
+    };
+    assert_eq!(accepted(Ok(Some(1_u8))), ControlFlow::Continue(Some(1)));
+    assert_eq!(accepted::<u8>(Ok(None)), ControlFlow::Continue(None));
+    assert_eq!(failed(ListenFault::Connection), ControlFlow::Continue(None));
+    assert_eq!(failed(ListenFault::Resources), ControlFlow::Continue(None));
+    assert_eq!(failed(ListenFault::Listener), ControlFlow::Break(()));
 }
