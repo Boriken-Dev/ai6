@@ -1134,8 +1134,9 @@ pools you may add to.
   after the Station's `[accounts] sign_in_timeout` (900 seconds).
 - **Only a success is kept.** The login is sealed and the account recorded in one step. Any other end leaves no account,
   pool, home or login; one account has one sign-in at a time.
-- **Signing in again** to an account that needs a person replaces its login, with the account's own settings, and changes nothing
-  else.
+- **Signing in again** to an account replaces its login at any time, with the account's own settings, and changes nothing else. It
+  is in the account's menu and in its **Edit** dialog, which says why where it cannot be done. An account that used the login a
+  machine already held becomes one whose login AI6 keeps, for every Station.
 - **Which ways are offered.** Those that can be done from another machine. One that needs a browser on the Station's own
   host says so and is done there with `ai6 pools sign-in`.
 - **What is recorded.** `pool.sign_in.start`, then `pool.sign_in.done`, `.failed` or `.cancelled`, with who, which service and

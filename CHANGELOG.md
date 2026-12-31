@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Sign in to Grok from Outer Office and `ai6ctl pools login`,** as to Claude Code and Codex: AI6 keeps the login, renews it and
+  gives it to every Station that may hold it.
+- **Sign in again to any account AI6 can sign in to,** from its menu and from its **Edit** dialog, which says why where it cannot be
+  done. An account that used the login a machine already held becomes one whose login AI6 keeps.
 - **An Agent waits for an answer in one call.** `read_cables` takes `wait_seconds` and answers as soon as a Cable not read before is there, else with an empty list when the time is up, and `reply_to` to hear only the answers to one Cable. The `cables` record's `max_wait` (300 seconds) caps a wait; AI6 raises Codex's, Antigravity CLI's and Claude Code's own tool limits for it.
 - **An Agent's question to an Operation is answered.** A reply to a Cable sent to an Operation, Station, Theater, channel or everyone goes on the grants that carried the question, to the Run that asked or else that Agent's next Run in the same Operation, and to nothing else. Such a Cable no longer comes back to the Run that sent it, and one sent to an Operation reaches its charge also while other Agents work there. A refused `reply_to_cable` says when the Cable expired or was never delivered to the Run.
 - **An Operation with no charge of its own is kept by the nearest charge above it.** That charge is woken for its Missions that end, held briefs, green ink requests, questions, Reports, Source items and stuck work, takes the Cables sent to it, and decides them with its own clearance under the Operation's own settings. A charge record added to the Operation takes the open work over. `ai6 config check` and Outer Office say which charge keeps it; M covers only an Operation with no charge at or above it.
@@ -238,6 +242,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A renewed login is kept though its file names its account differently or not at all.** The Station threw the renewed copy away
+  and kept the used-up one, so the account had to be signed in to again.
 - **Saving a configuration record checks its policy once,** not once for each charge and each rule.
 - **A change a person makes is audited though their connection ends while it is stored.** The gateway carries a write through to its end.
 - **A required MCP server that is away for a moment no longer ends a Mission.** It is asked again, and then the start or resume is tried again later with the reason shown.
