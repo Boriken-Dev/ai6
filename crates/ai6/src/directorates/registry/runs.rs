@@ -1280,10 +1280,11 @@ impl RunRecord {
         let Some(result) = self.result.as_ref() else {
             return Err(RunError::Unsettled("unrecorded".to_owned()));
         };
-        if matches!(
-            result.state.known(),
-            Some(MissionState::Done | MissionState::Held | MissionState::Verifying)
-        ) {
+        if result
+            .state
+            .known()
+            .is_some_and(MissionState::takes_verdict)
+        {
             Ok(())
         } else {
             Err(RunError::Unsettled(result.state.to_string()))

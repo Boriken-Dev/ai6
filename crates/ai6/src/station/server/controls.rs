@@ -508,14 +508,7 @@ async fn queue_next_run(
     mission: &Mission,
     agent: Option<&str>,
 ) -> Result<Applied, String> {
-    if !matches!(
-        mission.state,
-        MissionState::Stalled
-            | MissionState::Done
-            | MissionState::Failed
-            | MissionState::Blown
-            | MissionState::Abandoned
-    ) {
+    if !mission.state.takes_retry() {
         return Err(format!(
             "only a stalled or finished Mission can be retried; this one is {}",
             ai6_diptel::word_of(&mission.state)
@@ -596,10 +589,7 @@ async fn resume_run(
     mission: &Mission,
     message: Option<&str>,
 ) -> Result<Applied, String> {
-    if !matches!(
-        mission.state,
-        MissionState::Parked | MissionState::Blocked | MissionState::Stalled
-    ) {
+    if !mission.state.takes_resume() {
         return Err(format!(
             "only a parked, blocked or stalled Mission can resume; this one is {}",
             ai6_diptel::word_of(&mission.state)
@@ -669,7 +659,7 @@ fn reload_entry(state: &DaemonState, mission: &Mission) -> Result<Applied, Strin
 }
 
 async fn interrupt(state: &DaemonState, mission: &Mission) -> Result<Applied, String> {
-    if mission.state != MissionState::Working || !has_live_run(state, mission) {
+    if !mission.state.takes_interrupt() || !has_live_run(state, mission) {
         return Err(format!(
             "only a working Run can be interrupted; this Mission is {}",
             ai6_diptel::word_of(&mission.state)

@@ -111,6 +111,42 @@ impl MissionState {
             Self::Verifying => "verifying",
         }
     }
+
+    // The rules below are the Station's, and Outer Office reads them as word lists
+    // (`ai6::wire::vocabularies`).
+
+    /// Whether the Mission is over.
+    #[must_use]
+    pub const fn is_over(self) -> bool {
+        matches!(
+            self,
+            Self::Done | Self::Failed | Self::Blown | Self::Abandoned
+        )
+    }
+
+    /// Whether a retry may queue the Mission's next Run.
+    #[must_use]
+    pub const fn takes_retry(self) -> bool {
+        self.is_over() || matches!(self, Self::Stalled)
+    }
+
+    /// Whether the Mission's Run may be resumed.
+    #[must_use]
+    pub const fn takes_resume(self) -> bool {
+        matches!(self, Self::Parked | Self::Blocked | Self::Stalled)
+    }
+
+    /// Whether the Mission's Run may be interrupted.
+    #[must_use]
+    pub const fn takes_interrupt(self) -> bool {
+        matches!(self, Self::Working)
+    }
+
+    /// Whether a Run that ended this way has an outcome to check and to give a verdict on.
+    #[must_use]
+    pub const fn takes_verdict(self) -> bool {
+        matches!(self, Self::Done | Self::Held | Self::Verifying)
+    }
 }
 
 /// The pool account a provider limit parked a Mission on, and the model it needs room for.
