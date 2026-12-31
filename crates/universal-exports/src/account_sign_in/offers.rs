@@ -7,7 +7,8 @@ use ai6::directorates::q::pool_draft::account_names;
 use ai6::providers::ProviderEntry;
 use ai6::wire::link::{GUATIAO_MEDIA_TYPE, encode};
 use ai6::wire::sign_in::{
-    SignInMethod, SignInOffers, SignInPool, SignInService, SignInUnavailable, SignInUnderWay,
+    NOT_INSTALLED, SignInKeeps, SignInMethod, SignInOffers, SignInPool, SignInService,
+    SignInUnavailable, SignInUnderWay,
 };
 use axum::body::Body;
 use axum::extract::State;
@@ -90,7 +91,8 @@ pub(crate) async fn services(
         .map_err(|_| ApiError::internal())
 }
 
-/// The services of `reports`, each once, with the Stations it can be signed in to at now.
+/// The services of `reports`, each once, with the Stations it can be signed in to at now: those whose login a person
+/// signs in to first, then those that take a key, each by name.
 fn merged(
     reports: Vec<(String, Vec<ProviderEntry>)>,
     linked: impl Fn(&str) -> bool,
@@ -115,7 +117,7 @@ fn merged(
                 service.unavailable.push(SignInUnavailable {
                     station: station.clone(),
                     method: None,
-                    why: "it is not linked to a gateway".to_owned(),
+                    why: "the Station is not connected right now".to_owned(),
                 });
             }
             let mut handlers: BTreeSet<String> = service.handlers.iter().cloned().collect();
@@ -161,5 +163,111 @@ fn merged(
             }
         }
     }
-    found.into_values().collect()
+    let mut services: Vec<SignInService> = found.into_values().collect();
+    for service in &mut services {
+        let nowhere = service
+            .methods
+            .iter()
+            .all(|method| method.stations.is_empty());
+        if nowhere && service.unavailable.iter().all(|at| at.why == NOT_INSTALLED) {
+            let why = format!("{} is not installed on any Station", service.title);
+            for at in &mut service.unavailable {
+                at.why.clone_from(&why);
+            }
+        }
+    }
+    services.sort_by_cached_key(|service| {
+        let signed_in_to = service
+            .methods
+            .iter()
+            .any(|method| method.keeps == SignInKeeps::Login);
+        (
+            !signed_in_to,
+            service.title.to_lowercase(),
+            service.id.clone(),
+        )
+    });
+    services
+}
+
+#[cfg(test)]
+mod tests {
+    use ai6::providers::SignInEntry;
+
+    use super::*;
+
+    fn at_station(id: &str, name: &str, keeps: SignInKeeps, why: Option<&str>) -> ProviderEntry {
+        let method = SignInEntry {
+            id: "way".to_owned(),
+            title: "A way".to_owned(),
+            description: String::new(),
+            steps: Vec::new(),
+            inputs: None,
+            kind: "kind".to_owned(),
+            handlers: vec!["claude".to_owned()],
+            keeps,
+            unavailable: why.map(str::to_owned),
+        };
+        ProviderEntry {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            sign_ins: vec![method],
+            version: String::new(),
+            kinds: Vec::new(),
+            library: None,
+            unavailable: None,
+            schema: None,
+            form: None,
+            schema_omitted: false,
+            account_kinds: Vec::new(),
+            digest: String::new(),
+        }
+    }
+
+    #[test]
+    fn logins_a_person_signs_in_to_come_before_keys_and_each_group_is_by_name() {
+        let entries = vec![
+            at_station("a_key", "Anthropic API key", SignInKeeps::Secret, None),
+            at_station("codex", "Codex", SignInKeeps::Login, None),
+            at_station("z_server", "another server", SignInKeeps::SignIn, None),
+            at_station("claude", "Claude Code", SignInKeeps::Login, None),
+        ];
+        let services = merged(vec![("hq".to_owned(), entries)], |_| true);
+        let titles: Vec<&str> = services.iter().map(|each| each.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Claude Code",
+                "Codex",
+                "another server",
+                "Anthropic API key"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_program_no_station_has_is_said_once_of_them_all() {
+        let claude = |why| vec![at_station("claude", "Claude Code", SignInKeeps::Login, why)];
+        let none = merged(
+            vec![
+                ("a".to_owned(), claude(Some(NOT_INSTALLED))),
+                ("b".to_owned(), claude(Some(NOT_INSTALLED))),
+            ],
+            |_| true,
+        );
+        assert!(
+            none[0]
+                .unavailable
+                .iter()
+                .all(|at| at.why == "Claude Code is not installed on any Station")
+        );
+        let one = merged(
+            vec![
+                ("a".to_owned(), claude(Some(NOT_INSTALLED))),
+                ("b".to_owned(), claude(None)),
+            ],
+            |_| true,
+        );
+        assert_eq!(one[0].unavailable[0].why, NOT_INSTALLED);
+    }
 }
