@@ -17001,7 +17001,7 @@
               "format": "seconds",
               "title": "Longest wait to join an answer's pieces",
               "description": "Seconds a piece of an answer is held for the pieces after it, which join it in one ledger line; a Station killed mid-turn loses what it holds. Whatever else the Run does writes the line first. `0` writes each piece as it arrives. People attached to the Run are sent every piece at once, whatever this says.",
-              "default": 1.0
+              "default": 2.0
             },
             "join_bytes": {
               "anyOf": [
@@ -17145,7 +17145,7 @@
             "keep": true,
             "batch_lines": 32,
             "batch_wait": 2.0,
-            "join_wait": 1.0,
+            "join_wait": 2.0,
             "join_bytes": 16384,
             "redact_issued_secrets": true,
             "seed_bytes": 393216,

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **An answer is one line of the Run ledger, not one for each piece it streamed in.** The Station joins a Run's pieces for up to `[ledger] join_wait` (1 second) or `join_bytes` (16 KiB); a tool call, a permission, the end of a turn or Run and a Station's stop write them first. People attached to the Run get each piece as before. Rows already stored stay as they are.
+- **An answer is one line of the Run ledger, not one for each piece it streamed in.** The Station joins a Run's pieces for up to `[ledger] join_wait` (2 seconds) or `join_bytes` (16 KiB); a tool call, a permission, the end of a turn or Run and a Station's stop write them first. People attached to the Run get each piece as before. Rows already stored stay as they are.
 
 - **A charge is given the secrets of its loadouts.** Each secret of `[charge.<scope>] loadouts` is in the environment of the charge's harness under its variable, leased as a Mission's Run is, renewed while the charge runs and replaced in all it says and files. A change of the loadout or of a secret opens the harness again and it resumes; one that cannot be read is named to the charge, which runs without it.
 - **M adds a Station to a new host.** `station_add` on a host over ssh, or on a Theater, copies the release Headquarters runs, writes the Station's record, bootstrap file and secrets, certifies its keys, installs and starts it as a systemd service, and waits for it to check in. `dry_run` lists the steps, and the same call goes on after a failure.

@@ -2402,7 +2402,7 @@ impl Default for LedgerSettings {
             keep: true,
             batch_lines: 32,
             batch_wait: Seconds(std::time::Duration::from_secs(2)),
-            join_wait: Seconds(std::time::Duration::from_secs(1)),
+            join_wait: Seconds(std::time::Duration::from_secs(2)),
             join_bytes: Limit::at(16 * KIB),
             redact_issued_secrets: true,
             seed_bytes: Limit::at(384 * KIB),
