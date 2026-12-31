@@ -191,8 +191,8 @@ use crate::directorates::q::transport::TransportClient;
 use crate::directorates::registry::backend::*;
 use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::cables::{
-    CableDelivery, CableEndpoint, CableHeldDelivery, CablePrincipal, CableRelay, CableRelayBuilder,
-    CableRelayError, CableRelease, CableScope, CableSendRequest, CableTarget,
+    CableDelivery, CableEndpoint, CableHeldDelivery, CablePrincipal, CableRelay, CableRelayError,
+    CableRelease, CableScope, CableSendRequest, CableTarget,
 };
 use crate::directorates::registry::contexts::ContextOwner;
 use crate::directorates::registry::mission_ids::new_uid;
@@ -987,7 +987,7 @@ where
         scope_burst,
     )
     .and_then(|relay| relay.message_limits(cable_config.message_limits()))
-    .map(CableRelayBuilder::build)
+    .map(|relay| relay.max_wait(cable_config.max_wait()).build())
     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     let transports = Arc::new(
         Transports::build(&config.station.theaters, &plugins)

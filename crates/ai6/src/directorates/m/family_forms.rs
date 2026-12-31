@@ -945,6 +945,10 @@ pub(crate) struct CablesForm {
     /// The lifetime of a Cable that asks for none.
     #[schema(title = "Lifetime when none is asked", format = "seconds")]
     default_ttl: Option<crate::bounds::Seconds>,
+    /// The longest one inbox read waits. Codex, Antigravity CLI and Claude Code are told to
+    /// keep the call open that long; another harness keeps its own limit.
+    #[schema(title = "Longest wait for a Cable", format = "seconds")]
+    max_wait: Option<crate::bounds::TimeLimit>,
     /// What it takes for a Cable to cross Operations.
     #[schema(title = "Crossing Operations")]
     cross_operation: Option<CrossOperationForm>,

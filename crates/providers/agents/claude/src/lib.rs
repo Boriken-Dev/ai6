@@ -982,6 +982,11 @@ const DISABLE_WEB_FETCH_ENV: &str = "CLAUDE_CODE_DISABLE_WEB_FETCH";
 /// longer `theater_run`); the Station names the longest call in `AI6_THEATER_MCP_TIMEOUT_MS`.
 const MCP_TOOL_TIMEOUT_ENV: &str = "MCP_TOOL_TIMEOUT";
 
+/// Milliseconds Claude Code leaves a call of an HTTP MCP server with no answer or progress before
+/// it ends it (its default is 300000; code.claude.com/docs/en/mcp).
+const MCP_IDLE_TIMEOUT_ENV: &str = "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT";
+const MCP_IDLE_TIMEOUT_DEFAULT: u64 = 300_000;
+
 /// Turns off every connection Claude Code makes besides the model's and its MCP servers':
 /// telemetry (event logging to api.anthropic.com), feature-flag fetches, update checks and
 /// feedback. Measured with Claude Code 2.1.335 on Linux in a namespace with only loopback: with
@@ -993,8 +998,9 @@ const DISABLE_NONESSENTIAL_TRAFFIC_ENV: &str = "CLAUDE_CODE_DISABLE_NONESSENTIAL
 /// (answer-only or assistant) Run, instruction files off for an answer-only one, auto memory off
 /// and nonessential traffic off ([`DISABLE_NONESSENTIAL_TRAFFIC_ENV`], unless the environment
 /// sets it) for an assistant, and WebFetch off for an assistant whose network reaches no host. A Run with
-/// the Theater tools gets [`MCP_TOOL_TIMEOUT_ENV`] set to the longest call, unless the Agent's own
-/// environment sets it.
+/// the Theater tools gets [`MCP_TOOL_TIMEOUT_ENV`] set to the longest call, and one whose Cable
+/// tools may wait longer than [`MCP_IDLE_TIMEOUT_DEFAULT`] has [`MCP_IDLE_TIMEOUT_ENV`] raised to
+/// it, unless the Agent's own environment sets them.
 fn harness_environment(
     environment: &BTreeMap<String, String>,
     restricted: bool,
@@ -1006,6 +1012,16 @@ fn harness_environment(
     {
         environment
             .entry(MCP_TOOL_TIMEOUT_ENV.to_owned())
+            .or_insert(timeout);
+    }
+    if has_endpoint(&environment, "AI6_CABLE_MCP")
+        && let Some(timeout) = environment.get("AI6_CABLE_MCP_TIMEOUT_MS").cloned()
+        && timeout
+            .parse()
+            .is_ok_and(|millis: u64| millis > MCP_IDLE_TIMEOUT_DEFAULT)
+    {
+        environment
+            .entry(MCP_IDLE_TIMEOUT_ENV.to_owned())
             .or_insert(timeout);
     }
     if is_trial(&environment) {

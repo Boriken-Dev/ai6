@@ -258,23 +258,25 @@ struct McpHeaders {
 #[serde(untagged)]
 enum TimeoutSeconds {
     Operator(i64),
-    Theater(u64),
+    Station(u64),
 }
 
-/// Seconds agy waits for a Theater tool call (its own limit is 180 s, which would end a longer
-/// `theater_run`): the Station's `AI6_THEATER_MCP_TIMEOUT_MS`, rounded up.
-fn theater_timeout_secs(plan: &Plan) -> Option<u64> {
+/// Seconds agy is to wait for a call of the server `prefix` names (its own limit is 180 s, which
+/// would end a longer `theater_run` or Cable wait): the Station's `PREFIX_TIMEOUT_MS`, rounded up.
+/// The Cable server's is set only when longer than agy's own.
+fn station_timeout_secs(plan: &Plan, prefix: &str) -> Option<u64> {
     let millis: u64 = plan
         .endpoints
-        .get("AI6_THEATER_MCP_TIMEOUT_MS")?
+        .get(&format!("{prefix}_TIMEOUT_MS"))?
         .parse()
         .ok()?;
-    Some(millis.div_ceil(1000).max(1))
+    let seconds = millis.div_ceil(1000).max(1);
+    (prefix == THEATER_PREFIX || seconds > 180).then_some(seconds)
 }
 
 /// agy's `mcp_config.json`, which expands no `${VARIABLE}` in a URL or a header (agy 1.4.12 sent the
 /// text as written), so it holds the values. A positive `mcp_timeout_secs` applies to every
-/// server and is the operator's choice; at 0 the Theater server gets the Station's own timeout.
+/// server and is the operator's choice; at 0 AI6's servers get the Station's own timeouts.
 fn mcp_config(plan: &Plan, timeout_secs: i64) -> Result<McpConfig<'_>, ProviderError> {
     let mut mcp_servers = Ordered::default();
     for (name, prefix) in &plan.servers {
@@ -282,10 +284,8 @@ fn mcp_config(plan: &Plan, timeout_secs: i64) -> Result<McpConfig<'_>, ProviderE
         let token = plan_value(plan, prefix, "TOKEN")?;
         let timeout_seconds = if timeout_secs != 0 {
             Some(TimeoutSeconds::Operator(timeout_secs))
-        } else if prefix == THEATER_PREFIX {
-            theater_timeout_secs(plan).map(TimeoutSeconds::Theater)
         } else {
-            None
+            station_timeout_secs(plan, prefix).map(TimeoutSeconds::Station)
         };
         mcp_servers.insert(
             name.clone(),

@@ -90,6 +90,42 @@ every Operation under it. It needs an explicit send grant for the sender, and ea
 a receive grant on its own Operation or on one it is subordinate to; nothing is granted by
 default.
 
+It also reaches that Operation's [charge](charges.md): while the charge's own Run is not live,
+the Cable waits for it, whoever else is. An Operation with no charge has its 00 Agents wait for
+it only when nobody there is live.
+
+A Cable to a group (`operation`, `station`, `theater`, `global` or a channel) never comes back
+to the Run that sent it. So the question of an Operation's only live Run goes to the charge, and
+with nobody else to reach, the send is refused.
+
+### A reply to a broadcast
+
+A reply to a Cable sent to one of those groups goes on the grants that carried the question,
+and needs no grant to the Agent or Station: it is allowed while the asker may still send to
+that audience and the one replying may still receive in it. Grants that let the two Agents
+exchange a Cable directly work too. Either way it reaches only the Agent that asked, in the
+Operation it asked from: the asking Run while it is live, else that Agent's next Run there. It
+reaches no other Run, Agent or Operation, and only a recipient of the question can answer it.
+
+A refused `reply_to_cable` says when the Cable has expired, or was never delivered to this
+Run; any other refusal says only that the Cable is unavailable or not authorized.
+
+### Waiting for an answer
+
+`read_cables` with `wait_seconds` answers as soon as a Cable not read before is there, and with
+an empty list when the time is up, so waiting costs one call instead of a turn for each look.
+Without it, it answers at once with what is delivered and not acknowledged. `reply_to` narrows
+either to the answers to one Cable and leaves the others unread. A wait ends with the Run or
+when the harness stops reading, counts as activity for the watchdog, and counts against no
+wake or send quota.
+
+The `cables` record's `max_wait` (default 300 s; `none` for no bound) caps one wait. Harnesses
+end a tool call sooner on their own: Codex after 60 s, Antigravity CLI after 180 s, and Claude
+Code after 300 s with no answer. AI6 raises those three for its Cable tools to `max_wait` and
+30 s more, as it is when the Run starts. Another ACP agent keeps its own limit, so ask it for a
+shorter `wait_seconds` if its calls are cut off. With `none`, no harness limit is raised.
+Antigravity's `mcp_timeout_secs` setting, when set, is used instead.
+
 Moneypenny has Cable tools of her own, acting for the person she talks to, within that
 person's `cable.send` and `cable.read` and the Station's Cable policy; a Cable she sends
 shows as `moneypenny for <person>` and reaches only Agents of its Operation ([Moneypenny's
@@ -111,8 +147,9 @@ A Cable reaches an Agent whether or not it is polling:
   an Agent, counted across Stations and against its Cable quota; a wake the count refuses leaves
   the Cable queued for the Run's own read.
 - **An Agent with no Run has it in the brief of its next.** A Cable to an Agent that is not
-  running, or to an `operation` none of whose Agents run (it waits for that Operation's 00
-  Agents), stays queued in the Registry until its `expires`. The next Run of that Agent
+  running, to an `operation` whose charge's Run is not live, or to one with no charge and none
+  of whose Agents run (it waits for that Operation's 00 Agents), stays queued in the Registry
+  until its `expires`. The next Run of that Agent
   (a Mission's, or a standing Sleeper's window, which takes the Cables sent since the last one)
   starts with them in its brief, in the order they were sent, and the sender's Cable shows
   `delivered` then. A Cable bound to the Run of a thread (a Liaison peer's) waits for that

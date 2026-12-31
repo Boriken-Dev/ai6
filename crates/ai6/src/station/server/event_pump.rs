@@ -403,6 +403,14 @@ pub(super) fn spawn_event_pump_with_monitor(
                 queue_event(&state, &mission_id, event);
             }
 
+            #[cfg(feature = "cables-mcp")]
+            if state.runs.lock().is_ok_and(|runs| {
+                runs.get(&mission_id)
+                    .and_then(|operation| operation.cables_mcp.as_ref())
+                    .is_some_and(cables_mcp::Endpoint::is_waiting)
+            }) {
+                monitor.record_activity();
+            }
             let looping = monitor.is_looping();
             let max_runtime = monitor.is_max_runtime_exceeded();
             if max_runtime || looping || monitor.is_stalled() {

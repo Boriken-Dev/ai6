@@ -87,6 +87,10 @@ fn default_default_ttl() -> Seconds {
     Seconds::new(15 * 60)
 }
 
+fn default_max_wait() -> TimeLimit {
+    TimeLimit::secs(5 * 60)
+}
+
 /// Why the relay denied a Cable request; protected recipient details are omitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -400,6 +404,7 @@ pub struct CableEndpoint {
     run_id: Option<String>,
     mission_id: Option<String>,
     conversation_only: bool,
+    charge: bool,
 }
 
 impl CableEndpoint {
@@ -427,6 +432,7 @@ impl CableEndpoint {
             run_id: principal.run_id,
             mission_id: principal.mission_id,
             conversation_only: false,
+            charge: false,
         })
     }
 
@@ -497,6 +503,14 @@ impl CableEndpointBuilder {
     /// a Theater, a channel or everyone; only a reply to a Cable it sent reaches it.
     pub fn conversation_only(mut self) -> Self {
         self.0.conversation_only = true;
+        self
+    }
+
+    /// Marks a resident endpoint as its Operation's charge: a Cable to the Operation waits for
+    /// it whenever the charge's own Run is not live, whoever else is.
+    #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
+    pub(crate) fn charge(mut self) -> Self {
+        self.0.charge = true;
         self
     }
 }
@@ -581,6 +595,13 @@ pub struct CableConfig {
     #[serde(default = "default_default_ttl")]
     #[map(default = default_default_ttl())]
     default_ttl: Seconds,
+    /// The longest one `read_cables` with `wait_seconds` waits (default 300 s). Harnesses stop a
+    /// tool call sooner on their own: Codex after 60 s, Antigravity CLI after 180 s, Claude Code
+    /// after 300 s with no answer. AI6 raises those three for its Cable tools to this and 30 s
+    /// more, as set when the Run starts; another ACP agent keeps its own limit.
+    #[serde(default = "default_max_wait")]
+    #[map(default = default_max_wait())]
+    max_wait: TimeLimit,
     #[serde(default)]
     #[map(default)]
     cross_operation: CrossOperation,
@@ -620,6 +641,7 @@ impl Default for CableConfig {
             body_bytes: default_body_bytes(),
             max_ttl: default_max_ttl(),
             default_ttl: default_default_ttl(),
+            max_wait: default_max_wait(),
             cross_operation: CrossOperation::default(),
         }
     }
@@ -708,6 +730,11 @@ impl CableConfig {
     /// Cable that asks for none (`default_ttl`, default 15 minutes).
     pub fn message_limits(&self) -> (Limit, TimeLimit, Seconds) {
         (self.body_bytes, self.max_ttl, self.default_ttl)
+    }
+
+    /// The longest one inbox read waits (`max_wait`).
+    pub(crate) fn max_wait(&self) -> TimeLimit {
+        self.max_wait
     }
 }
 
@@ -1003,7 +1030,25 @@ struct Tuning {
     body_bytes: Limit,
     max_ttl: TimeLimit,
     default_ttl: Seconds,
+    max_wait: TimeLimit,
     cross_operation: CrossOperation,
+}
+
+/// Why a `reply` was refused, where the caller may be told: its own Cable, or none of its.
+const NEVER_DELIVERED: &str = "Cable was never delivered to this Run: reply to a cable_id that \
+read_cables showed it";
+const EXPIRED: &str = "Cable has expired and takes no reply: send a new one with send_cable";
+
+/// Whether a Cable to this scope is a broadcast, which its sender's Run never receives.
+fn is_group(scope: CableScope) -> bool {
+    matches!(
+        scope,
+        CableScope::Station
+            | CableScope::Theater
+            | CableScope::Global
+            | CableScope::Channel
+            | CableScope::Operation
+    )
 }
 
 /// Authorizes sends and receives, snapshots broadcast audiences and stores accepted Cables.
@@ -1019,6 +1064,8 @@ pub struct CableRelay {
     durable_audit: Option<Arc<DurableAudit>>,
     live_endpoints: Mutex<BTreeMap<EndpointKey, CableEndpoint>>,
     compartments: OnceLock<Arc<dyn CableCompartments>>,
+    /// Counts what this relay stored or released, so a waiting read looks at once.
+    arrivals: AtomicU64,
 }
 
 impl CableRelay {
@@ -1050,6 +1097,7 @@ impl CableRelay {
                 body_bytes: default_body_bytes(),
                 max_ttl: default_max_ttl(),
                 default_ttl: default_default_ttl(),
+                max_wait: default_max_wait(),
                 cross_operation: CrossOperation::default(),
             })),
             now: Arc::new(system_time),
@@ -1057,7 +1105,21 @@ impl CableRelay {
             durable_audit: None,
             live_endpoints: Mutex::new(BTreeMap::new()),
             compartments: OnceLock::new(),
+            arrivals: AtomicU64::new(0),
         }
+    }
+
+    /// The longest one inbox read waits, as the `cables` record says now.
+    #[cfg_attr(not(feature = "cables-mcp"), allow(dead_code))]
+    pub(crate) fn max_wait(&self) -> TimeLimit {
+        self.tuning().max_wait
+    }
+
+    /// Changes whenever this relay stores or releases a Cable; another Station's Cables do not
+    /// move it, so a waiting read also looks on its own.
+    #[cfg_attr(not(feature = "cables-mcp"), allow(dead_code))]
+    pub(crate) fn arrivals(&self) -> u64 {
+        self.arrivals.load(Ordering::Acquire)
     }
 
     /// What it takes for a Cable to reach another Operation.
@@ -1320,6 +1382,7 @@ impl CableRelay {
                 body_bytes,
                 max_ttl,
                 default_ttl,
+                max_wait: config.max_wait(),
                 cross_operation: config.cross_operation(),
             };
         });
@@ -1437,7 +1500,28 @@ impl CableRelay {
         principal: &CablePrincipal,
         limit: usize,
     ) -> Result<Vec<CableDelivery>, CableRelayError> {
-        self.read_inbox(principal, None, limit, None)
+        self.read_inbox(principal, Only::default(), limit, None)
+    }
+
+    /// The inbox, or with `reply_to` only the answers to that Cable, the others left as they
+    /// are; with `only_new`, only what was not read before, as [`deliver_new`](Self::deliver_new)
+    /// does.
+    #[cfg_attr(not(feature = "cables-mcp"), allow(dead_code))]
+    pub(crate) fn read(
+        &self,
+        principal: &CablePrincipal,
+        reply_to: Option<&str>,
+        limit: usize,
+        only_new: bool,
+    ) -> Result<Vec<CableDelivery>, CableRelayError> {
+        let only = Only {
+            operation: None,
+            reply_to,
+        };
+        let mut always = || true;
+        let permit: Option<&mut dyn FnMut() -> bool> =
+            if only_new { Some(&mut always) } else { None };
+        self.read_inbox(principal, only, limit, permit)
     }
 
     /// As [`inbox`](Self::inbox), but only for what is newly queued, and `permit` is asked once,
@@ -1450,7 +1534,7 @@ impl CableRelay {
         limit: usize,
         permit: &mut dyn FnMut() -> bool,
     ) -> Result<Vec<CableDelivery>, CableRelayError> {
-        self.read_inbox(principal, None, limit, Some(permit))
+        self.read_inbox(principal, Only::default(), limit, Some(permit))
     }
 
     /// Delivers what is newly queued for a Run that is between turns, so that it can be woken
@@ -1487,7 +1571,7 @@ impl CableRelay {
             ];
             self.registry.take_quotas(&buckets, now).unwrap_or(false)
         };
-        self.read_inbox(principal, None, limit, Some(&mut permit))
+        self.read_inbox(principal, Only::default(), limit, Some(&mut permit))
     }
 
     /// As [`inbox`](Self::inbox), for the Cables sent in `operation` only: the others are left
@@ -1498,13 +1582,17 @@ impl CableRelay {
         operation: &str,
         limit: usize,
     ) -> Result<Vec<CableDelivery>, CableRelayError> {
-        self.read_inbox(principal, Some(operation), limit, None)
+        let only = Only {
+            operation: Some(operation),
+            reply_to: None,
+        };
+        self.read_inbox(principal, only, limit, None)
     }
 
     fn read_inbox(
         &self,
         principal: &CablePrincipal,
-        operation: Option<&str>,
+        only: Only<'_>,
         limit: usize,
         mut permit: Option<&mut dyn FnMut() -> bool>,
     ) -> Result<Vec<CableDelivery>, CableRelayError> {
@@ -1522,7 +1610,7 @@ impl CableRelay {
             .cable_inbox(
                 &principal.agent,
                 principal.run_id.as_deref(),
-                if operation.is_some() {
+                if only.operation.is_some() || only.reply_to.is_some() {
                     self.registry.limits().cables.page.or_max()
                 } else {
                     limit
@@ -1542,13 +1630,35 @@ impl CableRelay {
             else {
                 continue;
             };
-            if operation.is_some_and(|operation| cable.sender_operation() != operation) {
+            if only
+                .operation
+                .is_some_and(|operation| cable.sender_operation() != operation)
+                || only
+                    .reply_to
+                    .is_some_and(|asked| cable.reply_to() != Some(asked))
+            {
                 continue;
             }
             let Some(recipient) = recipient_for(&cable, principal) else {
                 continue;
             };
             if !self.bound_to(&cable, principal) {
+                continue;
+            }
+            // A recipient with no Run matches the sender's own Run too.
+            if is_group(cable.target().scope())
+                && cable.run_id().is_some()
+                && cable.run_id() == principal.run_id.as_deref()
+            {
+                continue;
+            }
+            // The answer to a broadcast waits for its asker in the Operation that asked.
+            let question =
+                self.question_of(cable.reply_to(), cable.sender_agent(), &principal.agent)?;
+            if question
+                .as_ref()
+                .is_some_and(|question| question.sender_operation() != principal.operation)
+            {
                 continue;
             }
             let in_compartment = cable.target().scope() == CableScope::Compartment;
@@ -1566,7 +1676,10 @@ impl CableRelay {
                             &principal.agent,
                             CableAction::Receive,
                             &receiver_target,
-                        ))
+                        )
+                        && !question.as_ref().is_some_and(|question| {
+                            self.grants_carry(&policy, question, cable.sender_agent())
+                        }))
                 {
                     self.set_delivery_state(&cable, recipient, CableState::Refused, now)?;
                     self.record_event(
@@ -1759,9 +1872,14 @@ impl CableRelay {
             });
             let receive_target =
                 endpoint.and_then(|endpoint| receiver_target_for_endpoint(&cable, endpoint).ok());
+            let question =
+                self.question_of(cable.reply_to(), cable.sender_agent(), recipient.agent())?;
             let grants_receive = receive_target.is_some_and(|target| {
                 cable.target().scope() == CableScope::Compartment
                     || self.allows(&policy, recipient.agent(), CableAction::Receive, &target)
+                    || question.as_ref().is_some_and(|question| {
+                        self.grants_carry(&policy, question, cable.sender_agent())
+                    })
             });
             let held_by = endpoint.map(|endpoint| CablePrincipal {
                 agent: endpoint.agent.clone(),
@@ -1797,6 +1915,7 @@ impl CableRelay {
                 .set_delivery_state(&cable, &recipient, next_state, now)?
                 .is_some()
             {
+                self.arrivals.fetch_add(1, Ordering::Release);
                 match next_state {
                     CableState::Delivered => result.delivered += 1,
                     CableState::Refused => result.refused += 1,
@@ -1958,6 +2077,218 @@ impl CableRelay {
         self.send(principal, request)
     }
 
+    /// Why a refused `reply` to `cable_id` was, when saying so tells the caller of nothing it
+    /// may not see; `None` keeps the general words.
+    #[cfg_attr(not(feature = "cables-mcp"), allow(dead_code))]
+    pub(crate) fn reply_refusal(
+        &self,
+        principal: &CablePrincipal,
+        cable_id: &str,
+    ) -> Option<&'static str> {
+        let Some(cable) = self.registry.get_cable(cable_id).ok()? else {
+            return Some(NEVER_DELIVERED);
+        };
+        match recipient_for(&cable, principal).map(CableRecipient::state) {
+            Some(CableState::Delivered | CableState::Acked) => {
+                (cable.expires_at() <= (self.now)()).then_some(EXPIRED)
+            }
+            Some(CableState::Expired) => Some(EXPIRED),
+            _ => Some(NEVER_DELIVERED),
+        }
+    }
+
+    /// The broadcast of `asker` that a Cable from `replier` replying to `reply_to` answers:
+    /// only one `replier` was given, so a Cable that merely claims to reply answers none.
+    fn question_of(
+        &self,
+        reply_to: Option<&str>,
+        replier: &str,
+        asker: &str,
+    ) -> Result<Option<Cable>, CableRelayError> {
+        let Some(id) = reply_to else {
+            return Ok(None);
+        };
+        let original = self
+            .registry
+            .get_cable(id)
+            .map_err(|_| CableRelayError::RegistryUnavailable)?;
+        Ok(original.filter(|original| {
+            is_group(original.target().scope())
+                && original.sender_agent() == asker
+                && original.recipients().iter().any(|recipient| {
+                    recipient.agent() == replier
+                        && matches!(
+                            recipient.state(),
+                            CableState::Delivered | CableState::Acked | CableState::Expired
+                        )
+                })
+        }))
+    }
+
+    /// Whether the grants that carried `question` still hold for `replier`'s answer: its
+    /// sender may send to that audience and `replier` may receive there.
+    fn grants_carry(&self, policy: &CablePolicy, question: &Cable, replier: &str) -> bool {
+        let target = question.target();
+        self.allows(policy, question.sender_agent(), CableAction::Send, target)
+            && self.allows(policy, replier, CableAction::Receive, target)
+    }
+
+    /// The broadcast `request` answers: `principal` had it and addresses its sender.
+    fn answered_by(
+        &self,
+        principal: &CablePrincipal,
+        request: &CableSendRequest,
+    ) -> Result<Option<Cable>, CableRelayError> {
+        let Some(asker) = request
+            .target
+            .name()
+            .filter(|_| request.target.scope() == CableScope::Agent)
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .question_of(request.reply_to.as_deref(), &principal.agent, asker)?
+            .filter(|original| {
+                recipient_for(original, principal).is_some_and(|recipient| {
+                    matches!(recipient.state(), CableState::Delivered | CableState::Acked)
+                })
+            }))
+    }
+
+    /// Where the answer to `question` goes: the Run that asked while it is live, else the next
+    /// Run of that Agent in the Operation it asked from. No other Run, Agent or Operation.
+    fn asker_of(
+        &self,
+        principal: &CablePrincipal,
+        question: &Cable,
+    ) -> Result<Vec<CableEndpoint>, CableRelayError> {
+        let (agent, operation, run) = (
+            question.sender_agent(),
+            question.sender_operation(),
+            question.run_id(),
+        );
+        let asker =
+            |endpoint: &CableEndpoint| endpoint.agent == agent && endpoint.operation == operation;
+        let mut live = self.all_endpoints()?;
+        live.retain(|endpoint| {
+            asker(endpoint)
+                && !endpoint.conversation_only
+                && run.is_none_or(|run| endpoint.run_id.as_deref() == Some(run))
+        });
+        if !live.is_empty() {
+            return Ok(live);
+        }
+        // A Run of another Station is not listed here; the Registry says whether it is open.
+        if let Some(run) = run
+            && question.sender_station() != principal.station
+            && self.run_open(run)
+        {
+            return Ok(vec![
+                CableEndpoint::try_new(
+                    agent.to_owned(),
+                    operation.to_owned(),
+                    None,
+                    question.sender_station().to_owned(),
+                    Some(run.to_owned()),
+                    None,
+                )
+                .map_err(|_| CableRelayError::InvalidRequest)?,
+            ]);
+        }
+        let Some(residents) = &self.residents else {
+            return Ok(Vec::new());
+        };
+        // The Operation's own residents too: a charge's Agent need not be posted there.
+        for (scope, name) in [
+            (CableScope::Agent, agent),
+            (CableScope::Operation, operation),
+        ] {
+            let target = CableTarget::try_new(scope, Some(name.to_owned()))
+                .map_err(|_| CableRelayError::InvalidRequest)?;
+            let mut waiting = residents(&target);
+            waiting.retain(asker);
+            if !waiting.is_empty() {
+                return Ok(waiting);
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    /// Whether the Registry holds the Run `id` as not ended.
+    fn run_open(&self, id: &str) -> bool {
+        self.registry
+            .find_runs(&RunQuery::new().provider(id))
+            .ok()
+            .and_then(|runs| runs.into_iter().next())
+            .is_some_and(|run| !run.status.is_closed())
+    }
+
+    /// Whom a send that is no reply to a broadcast may reach, before grants.
+    fn audience(
+        &self,
+        principal: &CablePrincipal,
+        request: &CableSendRequest,
+    ) -> Result<Vec<CableEndpoint>, CableRelayError> {
+        let mut candidates = self.candidates(&request.target)?;
+        let Some(residents) = &self.residents else {
+            return Ok(candidates);
+        };
+        let own_run = |endpoint: &CableEndpoint| {
+            principal.run_id.is_some() && endpoint.run_id == principal.run_id
+        };
+        // An Agent with no live Run is reached by the Cable waiting for its next Run, whichever
+        // work that is for. So is an Operation's charge, and with no charge its coordinating
+        // Agents when nobody else there is live.
+        let mut waiting = match request.target.scope() {
+            CableScope::Agent
+                if !candidates
+                    .iter()
+                    .any(|endpoint| Some(endpoint.agent.as_str()) == request.target.name()) =>
+            {
+                residents(&request.target)
+            }
+            CableScope::Operation => {
+                let mut waiting = residents(&request.target);
+                if waiting.iter().any(|endpoint| endpoint.charge) {
+                    waiting.retain(|charge| {
+                        charge.charge
+                            && !candidates.iter().any(|live| {
+                                live.agent == charge.agent
+                                    && live.operation == charge.operation
+                                    && live.mission_id.is_none()
+                                    && live.run_id.is_some()
+                                    && !live.conversation_only
+                                    && !own_run(live)
+                            })
+                    });
+                } else if candidates
+                    .iter()
+                    .any(|live| !live.conversation_only && !own_run(live))
+                {
+                    waiting.clear();
+                }
+                waiting
+            }
+            _ => Vec::new(),
+        };
+        // A sender of no Mission (a charge) would be waiting for itself.
+        waiting.retain(|endpoint| {
+            !(is_group(request.target.scope())
+                && principal.mission_id.is_none()
+                && principal.run_id.is_some()
+                && endpoint.agent == principal.agent
+                && endpoint.operation == principal.operation)
+        });
+        waiting.sort_by(|left, right| {
+            (left.operation != principal.operation)
+                .cmp(&(right.operation != principal.operation))
+                .then_with(|| left.agent.cmp(&right.agent))
+                .then_with(|| left.operation.cmp(&right.operation))
+        });
+        candidates.extend(waiting);
+        Ok(candidates)
+    }
+
     fn set_delivery_state(
         &self,
         cable: &Cable,
@@ -2080,28 +2411,16 @@ impl CableRelay {
             .policy
             .read()
             .map_err(|_| CableRelayError::RegistryUnavailable)?;
-        let mut candidates = self.candidates(&request.target)?;
-        // An Agent with no live Run, or an Operation with none of its Agents live, is
-        // reached by the Cable waiting for its next Run, whichever work that is for.
-        if let Some(residents) = &self.residents {
-            let waits = match request.target.scope() {
-                CableScope::Agent => !candidates
-                    .iter()
-                    .any(|endpoint| Some(endpoint.agent.as_str()) == request.target.name()),
-                CableScope::Operation => candidates.is_empty(),
-                _ => false,
-            };
-            if waits {
-                let mut waiting = residents(&request.target);
-                waiting.sort_by(|left, right| {
-                    (left.operation != principal.operation)
-                        .cmp(&(right.operation != principal.operation))
-                        .then_with(|| left.agent.cmp(&right.agent))
-                        .then_with(|| left.operation.cmp(&right.operation))
-                });
-                candidates.extend(waiting);
-            }
-        }
+        // An answer to a broadcast is pinned to its asker; one for a person or a peer goes to
+        // the conversation or thread that sent it, as below.
+        let question = self.answered_by(principal, &request)?;
+        let pinned = question
+            .as_ref()
+            .filter(|question| question.on_behalf_of().is_none() && question.peer().is_none());
+        let mut candidates = match pinned {
+            Some(question) => self.asker_of(principal, question)?,
+            None => self.audience(principal, &request)?,
+        };
         // A Liaison peer named as an Agent is reached through the Registry, where Universal
         // Exports' Liaison reads what waits for it. A peer cannot address another peer.
         if request.target.scope() == CableScope::Agent
@@ -2117,6 +2436,7 @@ impl CableRelay {
                 run_id: None,
                 mission_id: None,
                 conversation_only: false,
+                charge: false,
             });
         }
         // A Liaison peer runs in no Station, so a reply to its Cable goes to the sender as the
@@ -2135,6 +2455,7 @@ impl CableRelay {
                 run_id: original.run_id().map(str::to_owned),
                 mission_id: None,
                 conversation_only: true,
+                charge: false,
             });
         }
         if request.target.scope() == CableScope::Compartment {
@@ -2266,6 +2587,7 @@ impl CableRelay {
             .registry
             .submit_cable(&cable)
             .map_err(|_| CableRelayError::Unavailable)?;
+        self.arrivals.fetch_add(1, Ordering::Release);
         self.record_event(
             "cable_send",
             principal,
@@ -2345,6 +2667,7 @@ impl CableRelay {
             .registry
             .submit_cable(&cable)
             .map_err(CableNoticeError::Registry)?;
+        self.arrivals.fetch_add(1, Ordering::Release);
         self.record_event("cable_send", from, &target, "accepted", Some(&accepted));
         Ok(accepted)
     }
@@ -2536,6 +2859,8 @@ impl CableRelay {
             .registry
             .is_quarantined(&sender.agent, Some(&sender.operation))
             .map_err(|_| CableRelayError::RegistryUnavailable)?;
+        // The broadcast this answers, whose grants carry the answer back to its sender.
+        let question = self.answered_by(sender, request)?;
         let mut selected = Vec::new();
         let mut seen = BTreeSet::new();
         let mut crossings: BTreeMap<String, CableCrossing> = BTreeMap::new();
@@ -2543,6 +2868,13 @@ impl CableRelay {
             // A recipient with no Run would be read by any Run of that Agent, in an
             // Operation the compartment may not cover.
             if in_compartment && (endpoint.run_id.is_none() || endpoint.run_id == sender.run_id) {
+                continue;
+            }
+            // A broadcast never comes back to the Run that sent it.
+            if is_group(target.scope())
+                && sender.run_id.is_some()
+                && endpoint.run_id == sender.run_id
+            {
                 continue;
             }
             let crosses = endpoint.operation != sender.operation;
@@ -2593,7 +2925,13 @@ impl CableRelay {
                 } else {
                     (target.clone(), target.clone())
                 };
+            let carried = question.as_ref().is_some_and(|question| {
+                endpoint.agent == question.sender_agent()
+                    && endpoint.operation == question.sender_operation()
+                    && self.grants_carry(policy, question, &sender.agent)
+            });
             if !in_compartment
+                && !carried
                 && (!self.allows(policy, &sender.agent, CableAction::Send, &sender_target)
                     || !self.allows(
                         policy,
@@ -2807,6 +3145,12 @@ impl CableRelayBuilder {
         Ok(self)
     }
 
+    /// Sets the longest one inbox read waits ([`CableConfig`]'s `max_wait`).
+    pub(crate) fn max_wait(self, max_wait: TimeLimit) -> Self {
+        self.0.retune(|tuning| tuning.max_wait = max_wait);
+        self
+    }
+
     /// Sets the relay clock, primarily for deterministic operation and tests.
     pub fn clock(mut self, now: impl Fn() -> f64 + Send + Sync + 'static) -> Self {
         self.0.now = Arc::new(now);
@@ -2831,8 +3175,10 @@ impl CableRelayBuilder {
     }
 }
 
+/// The recipient of `cable` that is `principal`'s: the one naming its Run before one that
+/// waits for any Run of its Agent, which may be another's (a charge's).
 fn recipient_for<'a>(cable: &'a Cable, principal: &CablePrincipal) -> Option<&'a CableRecipient> {
-    cable.recipients().iter().find(|recipient| {
+    let mine = |recipient: &&CableRecipient| {
         recipient.agent() == principal.agent
             && recipient
                 .run_id()
@@ -2840,7 +3186,22 @@ fn recipient_for<'a>(cable: &'a Cable, principal: &CablePrincipal) -> Option<&'a
             && recipient
                 .taken_by()
                 .is_none_or(|run| Some(run) == principal.run_id.as_deref())
-    })
+    };
+    cable
+        .recipients()
+        .iter()
+        .filter(mine)
+        .find(|recipient| recipient.run_id().is_some())
+        .or_else(|| cable.recipients().iter().find(mine))
+}
+
+/// What a read of an inbox is narrowed to; what it leaves out stays as it is.
+#[derive(Clone, Copy, Default)]
+struct Only<'a> {
+    /// Cables sent in this Operation.
+    operation: Option<&'a str>,
+    /// Answers to this Cable.
+    reply_to: Option<&'a str>,
 }
 
 fn receiver_target(
@@ -2958,6 +3319,10 @@ fn new_cable_id() -> String {
 #[cfg(test)]
 #[path = "compartment_tests.rs"]
 mod compartment_tests;
+
+#[cfg(test)]
+#[path = "group_tests.rs"]
+mod group_tests;
 
 #[cfg(test)]
 mod tests {
