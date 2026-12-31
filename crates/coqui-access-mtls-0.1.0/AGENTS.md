@@ -123,16 +123,18 @@ impl Accounts for MtlsAccounts { /* accounts, put, remove, waiting */ }
   the same write. So entries another provider or process wrote count against their source and the
   total, two racing providers cannot both take the last place, and `rerecord` holds nothing back for
   an entry that left the list. `Accounts::waiting` lists them newest first with
-  `shown` in canonical `sha256:<hex>` form. A waiting table that cannot be read or written
-  means nobody waits; the peer is never told.
+  `shown` in canonical `sha256:<hex>` form and a grouped base32 `label` for a person to compare.
+  A waiting table that cannot be read or written means nobody waits; the peer is never told.
 - `AccountPut::intent`: `create` of a name the provider holds is `error::taken()` and changes nothing; `change` of one
   it does not hold is `GUATIAO_ERR_NOT_FOUND` and makes nothing. Checked where the record is read under the table's
   lock (`check_intent`), so two creates of one name make one account.
 - `put`: `secret` is a pin and is required for a new peer: a SHA-256 certificate fingerprint (any
   spelling) or `key:sha256:<hex>` for a public key. For an existing name it is one more pin (up
   to `max_pins`; saying one the peer holds changes nothing). `only` replaces every pin the owner
-  holds (across all records of theirs, removing old names) with this pin in one write; `claim`
-  writes `owner` onto an existing unowned record (same owner is ok, another's is `others`).
+  holds (across all records of theirs, removing old names) with this pin in one write. For an
+  unowned peer it replaces all pins of the named record in one write and keeps the id. It
+  keeps the record's groups when `groups` is omitted. `claim` writes `owner` onto an existing
+  unowned record (same owner is ok, another's is `others`).
   Enrolling with an `owner` creates a new record, moves an owner's record from an old name, replaces
   a gone owner's record whole, or answers `unowned` over an unowned record (and `disabled` without
   lifting it over a disabled record of the same owner). `remove:` before a pin takes that pin away

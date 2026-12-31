@@ -20,7 +20,9 @@ use std::time::Duration;
 
 use coqui_access::guatiao::Provider;
 use coqui_access::guatiao::library::ProviderError;
-use coqui_access::{Attempt, Authenticator, Directory, Lookup, Person, Verdict};
+use coqui_access::{
+    Attempt, Authenticator, Description, Directory, Lookup, Person, Verdict, takes,
+};
 use coqui_access_kit::{CacheOptions, CacheSetting, Cached};
 use coqui_builder::{Describe, Secret};
 use coqui_peer_tls::{ClientBuilder, Identity, Policy, Roots, Trust};
@@ -292,6 +294,10 @@ impl LdapAccounts {
 impl Authenticator for LdapAccounts {
     fn authenticate(&self, attempt: Attempt) -> Result<Verdict, ProviderError> {
         self.directory.inner().authenticate(attempt)
+    }
+
+    fn describe(&self) -> Result<Description, ProviderError> {
+        Authenticator::describe(self.directory.inner().as_ref())
     }
 }
 
@@ -1038,6 +1044,13 @@ impl Authenticator for Ldap {
             ))),
         }
     }
+
+    fn describe(&self) -> Result<Description, ProviderError> {
+        Ok(Description {
+            name: Some("LDAP accounts".to_owned()),
+            takes: Some(takes::PASSWORD.to_owned()),
+        })
+    }
 }
 
 impl Ldap {
@@ -1186,6 +1199,14 @@ mod tests {
         assert_eq!(accounts.bind_method(), BindMethod::Simple);
         assert_eq!(accounts.user_bind(), UserBind::Simple);
         assert!(accounts.non_defaults().is_empty());
+    }
+
+    #[test]
+    fn describes_what_it_takes() {
+        let accounts = LdapAccounts::new(config("ldaps://directory.example.org")).unwrap();
+        let description = Authenticator::describe(&accounts).unwrap();
+        assert_eq!(description.name.as_deref(), Some("LDAP accounts"));
+        assert_eq!(description.takes.as_deref(), Some(takes::PASSWORD));
     }
 
     #[test]

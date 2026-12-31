@@ -1065,6 +1065,7 @@ impl Accounts for MtlsAccounts {
             .rev()
             .map(|waits| Waiting {
                 shown: waits.fingerprint.canonical(),
+                label: Some(waits.fingerprint.to_base32_grouped()),
                 peer: waits.peer,
                 seen_unix: Some(waits.seen_unix),
             })
@@ -1383,6 +1384,7 @@ mod tests {
         let waiting = peers.waiting().unwrap();
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].shown, fingerprint.canonical());
+        assert_eq!(waiting[0].label, Some(fingerprint.to_base32_grouped()));
         assert_eq!(waiting[0].peer.as_deref(), Some("192.0.2.7:4000"));
 
         peers

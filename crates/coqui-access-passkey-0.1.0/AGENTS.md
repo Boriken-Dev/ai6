@@ -122,7 +122,8 @@ than required, `resident_key` other than required, `allow_subdomains`, `allow_an
   record belongs to that owner.
 - `remove(name)` drops the account and its waiting registration. `accounts()` fills
   `AccountInfo::owner` and `AccountInfo::credentials` (`synced` is the authenticator's backup eligibility);
-  `waiting()` lists the names with a registration waiting; `lookup` fills `Person::owner` (and respects `owned_only`).
+  `waiting()` lists the names with a registration waiting in `shown`, with no separate `label`.
+  `lookup` fills `Person::owner` (and respects `owned_only`).
 - Who may call `put` is the consumer's; the recommended gate is in the sign-in page.
 
 ## Signing in

@@ -111,7 +111,7 @@ impl Accounts for TotpAccounts { /* accounts, put, remove, waiting */ }
   none). `groups` and `expires_unix` are refused.
 - `remove(name)`: deletes the account and any enrolment waiting (an administrator's reset);
   `GUATIAO_ERR_NOT_FOUND` when neither existed. `accounts()` lists enrolled accounts (`id` = `name`);
-  `waiting()` lists unconfirmed enrolments, `shown` being the name.
+  `waiting()` lists unconfirmed enrolments, `shown` being the name, with no separate `label`.
 - `reset` (an administrator's reset, no `secret`): takes the secret, the recovery codes and any enrolment waiting away in one
   write and keeps the record with `TotpRecord::reset`, listed as `AccountInfo::reset: Some(true)`; the account answers
   `Unknown` and needs no `proved_current` to enrol again; confirming a new secret clears the mark. `GUATIAO_ERR_NOT_FOUND` when

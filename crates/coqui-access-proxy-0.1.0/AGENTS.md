@@ -24,6 +24,7 @@ pub use coqui_access_claims::forwarded::DEFAULT_MAX_CERTIFICATE_BYTES;   // Limi
 pub fn default_account() -> Vec<Pick>;
 pub struct ProxyWord;                    // provider id "coqui_access_proxy", kind Authenticator
 impl ProxyWord { pub fn new(config: ProxyWordConfig) -> Result<Self, String>; }   // also TryFrom<ProxyWordConfig> and TryFrom<Described<ProxyWordConfig>>
+impl Authenticator for ProxyWord { /* name "Trusted reverse proxy", takes::REQUEST */ }
 pub fn field_of(subject: &str, field: &str) -> Option<String>;
 ```
 

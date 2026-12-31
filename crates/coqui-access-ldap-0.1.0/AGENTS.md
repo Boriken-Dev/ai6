@@ -59,7 +59,7 @@ pub enum UserBind { Simple, Ntlm }                        // #[non_exhaustive]; 
 pub enum NonDefault { Tls(coqui_peer_tls::NonDefault), CleartextPassword, UnprotectedNtlm } // #[non_exhaustive]; Display
 // module bind: ntlm_name(&str) -> Result<(), String>, url_host(&str), url_endpoint(&str) (host, optional port),
 //   url_name(&str) (what an error calls the directory), is_address(&str), is_socket(&str)
-impl Authenticator for LdapAccounts { /* takes name + secret */ }
+impl Authenticator for LdapAccounts { /* name "LDAP accounts", takes::PASSWORD */ }
 impl Directory for LdapAccounts { /* by "name", "id" and (when allowed) "filter" */ }
 ```
 

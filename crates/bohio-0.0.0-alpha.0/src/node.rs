@@ -793,7 +793,10 @@ impl Node {
             services = services.with_admission(
                 token,
                 Box::new(move |stream: &dyn LinkStream, accepted: &Open| {
-                    if matches!(token, protocol::MACHINES | protocol::MACHINE) {
+                    if matches!(
+                        token,
+                        protocol::MACHINES | protocol::MACHINE | protocol::MACHINE_CHANGE
+                    ) {
                         gateway_served(&shared, &gate, own, stream, accepted);
                     } else {
                         stream_served(&shared, stream, accepted);
@@ -1417,10 +1420,10 @@ fn gateway_served(
     thread::scope(|scope| {
         let relay = relay(scope, stream, &shared.settings);
         let _closes = Closes(&relay);
-        if accepted.protocol == protocol::MACHINES {
-            gateway::serve_list(&relay, &accepted.metadata, &context);
-        } else {
-            gateway::serve_machine(&relay, &accepted.metadata, &context);
+        match accepted.protocol.as_str() {
+            protocol::MACHINES => gateway::serve_list(&relay, &accepted.metadata, &context),
+            protocol::MACHINE_CHANGE => gateway::change::serve(&relay, &context),
+            _ => gateway::serve_machine(&relay, &accepted.metadata, &context),
         }
     });
 }
@@ -1565,11 +1568,11 @@ fn stream_served(shared: &Shared, stream: &dyn LinkStream, accepted: &Open) {
                 ErrorBody::new(ErrorCode::Internal, "the host cannot read its peer grants")
             })
         };
-        let picked = fs::pick(
-            &shared.sources,
-            &grant,
-            fs::requested_source(accepted.protocol.as_str(), metadata).as_deref(),
-        );
+        // Opening a source may read its secret from a store that takes its time.
+        let picked = match fs::requested_source(accepted.protocol.as_str(), metadata) {
+            Some(name) => fs::pick(&shared.sources, &grant, name.as_deref()),
+            None => fs::Picked::unused(),
+        };
         let files = fs::Context {
             source: picked.by_ref(),
             grant: &grant,

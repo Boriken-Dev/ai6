@@ -1144,11 +1144,13 @@ impl Accounts for TotpAccounts {
                     .iter()
                     .map(|entry| Waiting {
                         shown: entry.name.clone(),
+                        label: None,
                         peer: None,
                         seen_unix: Some(entry.created_unix),
                     })
                     .chain(entries.unreadable().iter().map(|key| Waiting {
                         shown: key.clone(),
+                        label: None,
                         peer: None,
                         seen_unix: None,
                     }))

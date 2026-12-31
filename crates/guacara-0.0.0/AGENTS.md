@@ -8,6 +8,7 @@ Development documentation lives with the source at <https://github.com/Boriken-D
 | --- | --- | --- |
 | `cache-file` | the cache's offline copy (`cache.file`; `guacara-sealed`) | off |
 | `http` | `ProcessHost::fetch` (`ureq` through `coqui-syshttp`: system proxy, OS certificate verifier) | off |
+| `routes` | `Settings::routes`: an instance's requests by a route of its own, such as a proxy (`batey-net`); implies `http` | off |
 | `installation` | `Builder::installation`: the id a server knows this installation by, kept in a file (`getrandom`) | off |
 | `config-file` | `Settings::{default_path, from_file, from_slice}` (TOML, JSON; `anycfg`, `guatiao-serde`) | off |
 | `inject` | `guacara::inject`: run a program with secrets handed to it and its output masked, and generate a value (`getrandom`) | off |
@@ -51,7 +52,7 @@ Builder::build(self) -> Result<Guacara, Error>   // Error::Loop only
 
 The crate depends on no provider and names none. `build` registers the libraries `Builder::library` gave, in that order,
 which `Guacara::providers` keeps, then scans `Settings::libraries`
-(only libraries that declare the kind `guacara_secrets`), then checks that no instance needs itself. A library that
+(only libraries that declare the kind `guacara_secrets`, or `network_route` with the feature `routes`), then checks that no instance needs itself. A library that
 fails to load never fails the build: see `Guacara::report`. `Guacara` is `Send + Sync`; instances are built the first
 time they are used, since building one may need a secret from another.
 
@@ -117,6 +118,10 @@ field_of<'a>(&'a Read, &Reference) -> Result<&'a Field, Error>
 - `places` is the provider's answer as it is: a provider that keeps no places is `Error::Fault` with `unsupported:
   true` (see `ProviderInfo::can_place`). A reference never names a place; an item is found by its id wherever it
   sits.
+- `hold(&self, instance: &str, &Holding, wait: Duration) -> Result<Held, Error>` asks again while others hold the item, for `wait`.
+- `watch(&self, instance: &str, Watching) -> Result<Watched, Error>` returns when an item changed or `wait_ms` is over, and drops what
+  the cache held of it. It opens nothing and asks nobody. A provider that does not tell of changes is looked at every 3 seconds,
+  and at once when this library wrote. In a browser neither call waits.
 - `write` and `remove` drop what the cache held of the item; `lock` drops what it held of the instance, and an
   instance seen answering `Locked` is dropped too.
 - `lock` of a provider that cannot lock, and any slot a provider does not offer, is `Error::Fault` with
@@ -146,6 +151,27 @@ Guacara::remove_instance(&mut self, name: &str) -> Result<InstanceSettings, Erro
   secret; a file written by hand still may.
 - `set_instance` checks, adds or replaces the instance (built again at its next use) and refuses a circle of
   references (`Error::Loop`) leaving the old one in place. Neither writes a file: see `Settings::write_file`.
+
+## Routes to the network (feature `routes`)
+
+```rust
+Guacara::route_kinds(&self) -> Vec<RouteKind>
+Guacara::routes(&self) -> &BTreeMap<String, RouteSettings>
+Guacara::check_route(&self, name: &str, &RouteSettings) -> Result<(), Error>          // sends nothing, reads no secret
+Guacara::set_routes(&mut self, BTreeMap<String, RouteSettings>) -> Result<(), Error>  // all of them; changes nothing on an error
+pub struct RouteKind { pub id, pub title: String, pub description: Option<String>, pub settings: Option<Value> /* schema */,
+                       pub references: Vec<String> /* settings that take a reference */, pub ready: bool /* needs no settings */ }   // non_exhaustive
+```
+
+- `InstanceSettings::route` names one of `Settings::routes`, or a kind that is `ready` (`direct`, `system`). Every `Host::fetch` of
+  that instance's provider then goes by it; `run`, `carry` and `file` are the host's as before. Absent, the host's own `fetch`.
+- A route that is unknown, cannot be opened or whose proxy does not answer is an `unreachable` fault: **no other way is tried**.
+- A route is opened at its first request and shared by the instances that name it. A password is not a setting: `password_env` names an
+  environment variable, `password_secret` a reference (`secret:<instance>/<item>#<field>`), read for whoever asks first. A route
+  whose password is behind itself is a circle (`Error::Loop`).
+- A provider that connects by itself (`SettingUse::MachineAddress`) is refused a route by `check_instance` and `set_instance`.
+- Without the feature a `route` is refused by `check_instance`, and an instance that names one reaches nothing.
+- Libraries in `Settings::libraries` that declare the kind `network_route` (`batey-net`) add kinds.
 
 ## Using a secret without reading it (feature `inject`: `guacara::inject`)
 
@@ -269,7 +295,8 @@ not hold back a shell, an interpreter or a program that starts others (`git -c a
 #[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Default)]   // unknown keys refused
 pub struct Settings { pub instances: BTreeMap<String, InstanceSettings>, pub cache: CacheSettings, pub agents: AgentSettings,
                       pub ssh_agent: SshAgentSettings, pub peers: BTreeMap<String, PeerSettings>,
-                      pub serve: ServeSettings, pub programs: BTreeMap<String, ProgramSettings>, pub libraries: Vec<PathBuf> }
+                      pub serve: ServeSettings, pub programs: BTreeMap<String, ProgramSettings>, pub libraries: Vec<PathBuf>,
+                      pub routes: BTreeMap<String, RouteSettings> }
 pub enum Access { None /* default */, Read, Modify, Full }              // Ord: each gives what the one before gives
 pub struct PeerSettings { pub id: String, pub address: Option<String>, pub certificate: Option<String>, pub access: Access, pub keys: Vec<String> /* [] */,
                           pub secrets: Vec<String> /* [] */, pub write: Vec<String> /* [] */, pub rules: Vec<Rule> /* [] */,
@@ -279,20 +306,21 @@ pub struct Rule { pub on: String, pub allow: Vec<String> /* [] */, pub deny: Vec
 pub struct ProgramSettings { pub id: String, pub by_key: bool /* false: over the link */, pub runs_programs: bool /* false */, pub path: Option<String>, pub access: Access, pub secrets: Vec<String> /* [] */,
                              pub write: Vec<String> /* [] */, pub rules: Vec<Rule> /* [] */,
                              pub confirm: bool /* true */ }   // as_peer(&self) -> PeerSettings
-pub struct ServeSettings { pub listen: Option<String> /* none */, pub certificate: Option<PathBuf>, pub certificate_key: Option<PathBuf> /* the same file */, pub announce: bool /* false */, pub http: Option<String> /* none */, pub http_in_app: bool /* false */, pub http_hosts: Vec<String> /* [] */, pub http_origins: Vec<String> /* [] */, pub identity: Option<PathBuf>,
-                           pub most_links: usize /* 32 */, pub most_links_of_one: usize /* 4 */,
+pub struct ServeSettings { pub listen: Option<String> /* none */, pub certificate: Option<PathBuf>, pub certificate_key: Option<PathBuf> /* the same file */, pub browser_origins: Option<Vec<String>> /* guacara_link::EXTENSION_ORIGIN; "*" any */, pub announce: bool /* false */, pub http: Option<String> /* none */, pub http_in_app: bool /* false */, pub http_hosts: Vec<String> /* [] */, pub http_origins: Vec<String> /* [] */, pub identity: Option<PathBuf>,
+                           pub most_through: Option<u32> /* 3 */, pub most_links: Option<u32> /* 32 */, pub most_links_of_one: Option<u32> /* 4 */,
                            pub in_app: bool /* false */,
                            pub programs_in_app: bool /* false */, pub door: Option<String>,
                            pub programs_id: Option<String> /* the app's id, written by the app */ }
 pub struct SshAgentSettings { pub keys: Vec<String> /* [] */, pub confirm: Vec<String> /* [] */,
                               pub endpoint: Option<PathBuf>, pub in_app: bool /* false */ }
 pub struct InstanceSettings { pub provider: String, pub settings: Map, pub unlock_with: Option<Reference>,
-                              pub passes_on: bool /* false */, pub passes_on_keys: bool /* false */, pub signs_sha1: bool /* false */ }
+                              pub route: Option<String> /* the host's own way */, pub passes_on: bool /* false */, pub passes_on_keys: bool /* false */, pub signs_sha1: bool /* false */ }
+pub struct RouteSettings { pub provider: String /* system, direct, manual, pac, or a library's */, pub settings: Map }
 pub struct CacheSettings { pub enabled: bool /* false */, pub ceiling: u64 /* 300 s */,
                            pub serve_when_unreachable: bool /* false */, pub max_entries: u32 /* 1024 */,
                            pub file: Option<CacheFileSettings>, pub file_allowed: bool /* true */,
                            pub serve_fresh_from_file: bool /* false */ }
-pub struct CacheFileSettings { pub path: PathBuf, pub key: Option<Reference> /* text */ }
+pub struct CacheFileSettings { pub path: PathBuf, pub key: Option<Reference> /* text */, pub ask: bool /* false */ }
 pub struct AgentSettings { pub accept_values: bool /* false */, pub run: RunPolicy /* never */,
                            pub programs: Vec<String> /* [] */, pub variables: Vec<String> /* [] */, pub reveal: Vec<String> /* [] */,
                            pub write: Vec<String> /* [] */, pub hosts: bool /* false */ }
@@ -308,7 +336,7 @@ pub struct Denied { pub why: String }                 // names the setting that 
 // feature config-file
 Settings::default_path() -> Result<PathBuf, Error>        // guacara/guacara.cfg in %APPDATA%; $XDG_CONFIG_HOME, else ~/.config
 Settings::from_file(&Path) -> Result<Settings, Error>     // .cfg: TOML, or what a first line names (#!json); .toml; .json. Relative `libraries`,
-                                                          // `cache.file.path`, `serve.identity` and `serve.certificate(_key)` are made relative to the file's directory
+                                                          // `cache.file.path`, `serve.identity`, `serve.certificate(_key)` and a `unix:` path in `serve.door` are made relative to the file's directory
 Settings::from_slice(&[u8], name: &str) -> Result<Settings, Error>   // `name` is the file's: its extension and the first line choose the format
 Settings::to_text(&self, name: &str) -> Result<String, Error>        // JSON for a `.json` name, else TOML; LF, trailing newline
 Settings::write_file(&self, &Path) -> Result<(), Error>              // makes the folder and replaces the file by a rename, under a lock on
@@ -318,6 +346,7 @@ Settings::write_file(&self, &Path) -> Result<(), Error>              // makes th
                                                                      // A new file is 0600 on Unix; one that is there keeps its mode
 Settings::change_file<T>(&Path, impl FnOnce(&mut Settings) -> T) -> Result<T, Error>   // read, changed and written under that lock; no file: the
                                                                      // defaults; a file that cannot be read is an error and stays
+Settings::make_absolute(&mut self, dir: &Path)                       // the paths `from_file` makes relative to the file's directory, made so for a file in `dir`
 ```
 
 `InstanceSettings::settings` is the provider's own settings: they are checked against the provider's schema before it
@@ -534,6 +563,9 @@ key its link proved; two entries with one id are refused both.
 - A change or removal names the revision of the item it was decided on (`expect`), so one that changed since is a
   `Conflict`; after a question the item is looked at again, and one that is not as it was is `Refused`. So is a read of an
   item whose kind or title changed meanwhile.
+- A hold to use an item, and seeing who holds it, goes with `item.read`, one to renew it with `item.change`, and ending another's with
+  `item.remove`. Its holder is shown as `<name it gives> on <name of the machine>`. A watch goes with `item.see`; an item among those
+  it names that may not be seen has the whole refused.
 - An instance whose name holds a `/` is not served: a peer names an item `<instance>/<item>`.
 - `keys` and `secrets` name an instance or one item (`vault/github`) by its id letter for letter as it is stored: an item
   a provider finds by its title or another spelling is refused, with a warning that names the stored id. `keys` opens
@@ -648,6 +680,7 @@ pub struct Line { pub source: String, pub what: String }
 | `UnknownProvider { instance, provider }` | the registry does not offer the provider |
 | `ProviderUnavailable { instance, provider, why }` | offered, but not available here or its table does not fit the kind |
 | `Settings { instance, why }` | the settings fail the provider's schema or the provider refuses them; `why` names a key |
+| `Route { route, why }` | the route is not there, or its settings are refused; `why` names a setting |
 | `NotGiven { instance, why }` | a setting's reference could not be read (locked, missing, ...) |
 | `NoField { instance, item, field }` | the answer is done and has no such field (`None`: no main field to give) |
 | `Fault { instance, unsupported, message }` | a provider's fault |

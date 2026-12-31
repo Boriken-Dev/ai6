@@ -5,15 +5,16 @@ use core::convert::Infallible;
 use core::ops::Bound;
 use core::time::Duration;
 use std::hash::RandomState;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use guacara_api::error::{bad_value, unsupported};
 use guacara_api::guatiao::library::ProviderError;
 use guacara_api::guatiao::{FromValue, Schema, Secret};
 use guacara_api::kept::{KeptField, KeptItem, check_write, remove_conflict, write_conflict};
 use guacara_api::{
-    Acted, Acting, ActionInfo, Field, ItemInfo, Listed, Listing, Lock, Looked, Looking, Outcome,
-    Place, Placed, Placing, Read, Reading, Removing, Unlocked, Unlocking, Writing, Written,
+    Acted, Acting, ActionInfo, Field, Held, Holding, Holds, ItemInfo, Listed, Listing, Lock,
+    Looked, Looking, Outcome, Place, Placed, Placing, Read, Reading, Removing, Unlocked, Unlocking,
+    Writing, Written,
 };
 
 use crate::settings::MemorySettings;
@@ -41,6 +42,7 @@ struct Stored {
     kept: KeptItem,
     lendable: bool,
     leases: Vec<Lent>,
+    holds: Holds,
 }
 
 #[derive(Debug)]
@@ -124,6 +126,7 @@ impl Store {
                     kept,
                     lendable: seed.lendable,
                     leases: Vec::new(),
+                    holds: Holds::default(),
                 },
             );
         }
@@ -266,6 +269,9 @@ impl Store {
             None => self.fresh_id(),
         };
         let current = self.items.get(&id).map(|item| item.kept.revision);
+        if let Some(kept_back) = self.held_back(&id, request.hold.as_ref()) {
+            return Ok(kept_back);
+        }
         if let Some(conflict) = write_conflict(&request, current) {
             return Ok(conflict);
         }
@@ -275,6 +281,7 @@ impl Store {
             kept: KeptItem::new(revision),
             lendable: false,
             leases: Vec::new(),
+            holds: Holds::default(),
         });
         item.kept.apply(&request, revision);
         Ok(Written::done(Some(id), Some(revision.to_string())))
@@ -288,11 +295,50 @@ impl Store {
         let Some(item) = self.items.get(&request.item) else {
             return Written::not(Outcome::Missing, "no such item", None);
         };
+        if let Some(kept_back) = self.held_back(&request.item, request.hold.as_ref()) {
+            return kept_back;
+        }
         if let Some(conflict) = remove_conflict(request, item.kept.revision) {
             return conflict;
         }
         self.items.remove(&request.item);
         Written::done(Some(request.item.clone()), None)
+    }
+
+    /// Why the item `id` is not written or removed under `hold`, or under none.
+    fn held_back(&self, id: &str, hold: Option<&Secret<String>>) -> Option<Written> {
+        let nothing = Holds::default();
+        let item = self.items.get(id);
+        let (outcome, why) = item
+            .map_or(&nothing, |item| &item.holds)
+            .keeps_from_writing(hold, now_ms())?;
+        let revision = item.map(|item| item.kept.revision.to_string());
+        Some(Written::not(outcome, why, revision))
+    }
+
+    /// Does what `request` asks with the holds on an item.
+    ///
+    /// # Errors
+    ///
+    /// A bad value for a request that lacks what its act needs.
+    pub fn hold(&mut self, request: &Holding) -> Result<Held, ProviderError> {
+        if self.locked {
+            return Ok(Held::not(Outcome::Locked, "locked"));
+        }
+        let made = &mut self.made;
+        let Some(item) = self.items.get_mut(&request.item) else {
+            return Ok(Held::not(Outcome::Missing, "no such item"));
+        };
+        let uses_at_once = item.kept.uses_at_once();
+        let mut holds = item.holds.clone();
+        let held = holds.apply(request, uses_at_once, now_ms(), || {
+            *made += 1;
+            Ok(new_lease(*made))
+        })?;
+        if Holds::changed(&request.act, &held) {
+            item.holds = holds;
+        }
+        Ok(held)
     }
 
     /// Does the action `request` names, on an item or on the instance.
@@ -440,6 +486,14 @@ fn info(id: &str, item: &Stored, exclusive: bool) -> ItemInfo {
         }
     };
     item.kept.info(id).with_status(status, ends_in, actions)
+}
+
+/// Milliseconds since 1970.
+fn now_ms() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| {
+        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+    })
 }
 
 /// Whole seconds from now to `end`, rounded up.

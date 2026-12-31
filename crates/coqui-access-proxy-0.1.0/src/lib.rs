@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use coqui_access::guatiao::Provider;
 use coqui_access::guatiao::library::ProviderError;
-use coqui_access::{Attempt, Authenticator, Limit, Lookup, Verdict};
+use coqui_access::{Attempt, Authenticator, Description, Limit, Lookup, Verdict, takes};
 use coqui_access_claims::forwarded::{Forwarded, PeerTrust, Proxies, ProxyTrust};
 use coqui_access_kit::pick::{Pick, Picked, pick};
 use coqui_builder::{Describe, Partial};
@@ -207,6 +207,13 @@ impl Authenticator for ProxyWord {
         }
         Ok(Verdict::Unknown)
     }
+
+    fn describe(&self) -> Result<Description, ProviderError> {
+        Ok(Description {
+            name: Some("Trusted reverse proxy".to_owned()),
+            takes: Some(takes::REQUEST.to_owned()),
+        })
+    }
 }
 
 impl ProxyWord {
@@ -318,6 +325,13 @@ mod tests {
             ..ProxyWordConfig::default()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn describes_what_it_takes() {
+        let description = proxy().describe().unwrap();
+        assert_eq!(description.name.as_deref(), Some("Trusted reverse proxy"));
+        assert_eq!(description.takes.as_deref(), Some(takes::REQUEST));
     }
 
     #[test]

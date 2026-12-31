@@ -49,6 +49,7 @@ defaults to false: a field is secret unless it says so. A seed item's `places` a
 - **Items.** Ordered by id. `list` takes `query` (case-insensitive text in the id, title, public user name or a host), `host` (equal
   to one of an item's hosts without regard to case), `after` and `limit` (default 100, at most 1000, at least 1);
   `next` is the last id of a full page that has more after it. `look` answers one item or `Missing`.
+- **Holds.** `hold` works on any item, in memory with it; `watch` is unsupported.
 - **Vaults.** `vaults` answers one, as `state` stands, where every act is allowed; it has no `id`.
 - **Places.** Kept with the item (`Place::tidy`d): `places` on a write absent leaves them, a list replaces them, an
   empty list moves the item to the top. `list` takes `under` and `deep`. `places` answers the folders the items
