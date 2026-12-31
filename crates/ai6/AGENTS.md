@@ -365,6 +365,11 @@ the same Run). A Mission under a `plan` policy starts and is sent back at `read`
 tool `submit_plan`, kept in `Mission.plan` until it is put up; it does not start on a handler that
 refuses, nor in remote-hands mode, and waits with the reason in `Mission.waiting`.
 
+`AgentHandler::takes_mid_turn_messages() -> Result<bool, ProviderError>` (default `false`;
+`claude` and `codex` answer `true`): whether a running turn takes more words. A charge's Station
+sends such a handler a `Steer` while its turn runs, and the handler reports `TAKEN_EVENT` with its
+ID once the turn has the words; one it cannot take it says nothing of, never an error.
+
 `AgentHandler::image_input() -> Result<Option<String>, ProviderError>` (default: "this handler
 gives its harness no image"; `claude` takes them, as stream-json image blocks): `None` when the
 handler reads a message in the content form (`MessageContent`). The assistant desk refuses a job
@@ -6986,6 +6991,11 @@ pub const IMAGE_MEDIA_TYPES: [&str; 4];   // image/png, image/jpeg, image/webp, 
 pub struct MessageContent { pub text: String, pub images: Vec<MessageImage> }
 impl MessageContent { pub fn encode(&self) -> String; pub fn decode(message: &str) -> Option<Self>; }
 pub struct MessageImage { pub media_type: String, pub data: String /* base64 */ }
+// section_00::steer: words for the turn under way, as the text an AgentSession is sent:
+pub const STEER_PREFIX: &str = "\u{0}ai6-steer\n";   // then the JSON of Steer
+pub const TAKEN_EVENT: &str = "message.taken";        // its text is the Steer's id
+pub struct Steer { pub id: String, pub text: String }
+impl Steer { pub fn encode(&self) -> String; pub fn decode(message: &str) -> Option<Self>; }
 // section_00::session_command: a command for a LIVE session, as the text an AgentSession is sent
 // (the same in-band form as the content one, so it crosses the ACP façade and the runner as a prompt):
 pub const SESSION_COMMAND_PREFIX: &str = "\u{0}ai6-session\n";   // then the JSON of SessionCommand
