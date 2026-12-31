@@ -341,3 +341,41 @@ fn a_prompt_key_the_station_did_not_sign_is_not_certified() {
     let renewed = site.certificate("d");
     assert_eq!((renewed.serial, renewed.prompt), (5, None));
 }
+
+/// The keys Station `station` would print, new ones.
+fn printed_keys(station: &str) -> crate::directorates::q::sealing::StationKeys {
+    crate::directorates::q::sealing::StationKeys {
+        station: station.to_owned(),
+        sealing: SealingKey::generate().public_key().to_text(),
+        signing: SigningKey::generate().public_key().to_text(),
+        prompt: PromptKey::generate().public_key().to_text(),
+    }
+}
+
+#[test]
+fn a_new_station_s_serial_follows_its_last_certificate_and_no_forged_one() {
+    let site = Site::new();
+    let signer = site.signer(NOW + 90.0 * DAY);
+    let window = (NOW - DAY, NOW + 30.0 * DAY);
+    let hq = site.enrol("hq", Some(signer), (true, true), window);
+    let serial = |station: &str| {
+        let keys = printed_keys(station);
+        let made = hq.vault.certify_new_station(&keys, false, NOW).unwrap();
+        made.certificate.serial
+    };
+    assert_eq!(serial("new"), 1);
+    // One whose certificate was revoked and whose record is gone.
+    let revoked = Revocation::issue(&site.root, &station_subject("gone"), 7, NOW);
+    publish_revocation(site.registry.as_ref(), &revoked, "root", NOW).unwrap();
+    assert_eq!(serial("gone"), 8);
+    let _d = site.enrol("d", None, (false, true), window);
+    assert_eq!(serial("d"), 5);
+    let mut forged = site.certificate("d");
+    forged.serial = u64::MAX;
+    let forged = StationCertificate {
+        certificate: forged,
+        issuer: None,
+    };
+    publish_station_certificate(site.registry.as_ref(), &forged, "someone", NOW).unwrap();
+    assert_eq!(serial("d"), 1);
+}
