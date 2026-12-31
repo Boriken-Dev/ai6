@@ -1,4 +1,4 @@
-# coqui-access/crates/coqui-access-claims at 7fd0eeb90aba927061b65bcd54edf3fc0be79f80, with what it inherits written out.
+# coqui-access/crates/coqui-access-claims at ff0f8f358da0566ab9e99a4d926ab29ab0615e19, with what it inherits written out.
 [package]
 name = "coqui-access-claims"
 description = "The claims a client certificate carries, for providers that read one and a matcher that reads them"

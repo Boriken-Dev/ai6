@@ -450,6 +450,9 @@ pub struct Offered {
     pub offer: String,
     /// When the offer ends, in Unix seconds.
     pub ends: i64,
+    /// How many seconds the offer lasts from when this was answered, `ends` less the
+    /// server's clock. The page's clock may be wrong, so it counts from this.
+    pub left_s: u64,
 }
 
 impl fmt::Debug for Offered {
@@ -458,6 +461,7 @@ impl fmt::Debug for Offered {
             .debug_struct("Offered")
             .field("id", &self.id)
             .field("ends", &self.ends)
+            .field("left_s", &self.left_s)
             .finish_non_exhaustive()
     }
 }
@@ -500,6 +504,10 @@ pub struct Request {
     pub made: i64,
     /// When it ends, in Unix seconds.
     pub ends: i64,
+    /// How many seconds are left from when this was answered, `ends` less the server's clock,
+    /// 0 once past it. The page's clock may be wrong, so it counts from this.
+    /// [`Pairings::approve`] and [`Pairings::deny`] do not read it.
+    pub left_s: u64,
     /// Where it has got to.
     pub state: State,
 }
@@ -528,6 +536,9 @@ pub enum Polled {
     Waiting {
         /// When the request ends, in Unix seconds.
         ends: i64,
+        /// How many seconds the request lasts from when this was answered, `ends` less the
+        /// server's clock. The device's clock may be wrong, so it counts from this.
+        left_s: u64,
         /// How often to ask, in seconds.
         again_s: u32,
     },
@@ -649,6 +660,7 @@ impl Held {
             compare: self.compare.clone().map(Code),
             made: self.made,
             ends: self.ends,
+            left_s: seconds_left(self.ends, now),
             state: self.state_at(now),
         }
     }
@@ -1099,6 +1111,7 @@ impl Pairings {
             offer: format!("{id}.{offer}"),
             id,
             ends,
+            left_s: seconds_left(ends, now),
         })
     }
 
@@ -1162,6 +1175,7 @@ impl Pairings {
         match held.state_at(now) {
             State::Waiting => Ok(Polled::Waiting {
                 ends: held.ends,
+                left_s: seconds_left(held.ends, now),
                 again_s: self.limits.again_s,
             }),
             State::Denied => Ok(Polled::Denied),

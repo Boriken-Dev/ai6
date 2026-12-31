@@ -302,7 +302,7 @@ pub struct PeerSettings { pub id: String, pub address: Option<String>, pub certi
                           pub secrets: Vec<String> /* [] */, pub write: Vec<String> /* [] */, pub rules: Vec<Rule> /* [] */,
                           pub confirm: bool /* true */ }
 // An entry of `keys`, `secrets` or `write`, and `on`: `<vault>`, `<vault>/<item id>`, or `<vault>/<path>/` for all beneath, such as one vault of another machine's
-pub struct Rule { pub on: String, pub allow: Vec<String> /* [] */, pub deny: Vec<String> /* [] */ }
+pub struct Rule { pub on: String, pub place: Option<String> /* none: all of `on` */, pub allow: Vec<String> /* [] */, pub deny: Vec<String> /* [] */ }
 pub struct ProgramSettings { pub id: String, pub by_key: bool /* false: over the link */, pub runs_programs: bool /* false */, pub path: Option<String>, pub access: Access, pub secrets: Vec<String> /* [] */,
                              pub write: Vec<String> /* [] */, pub rules: Vec<Rule> /* [] */,
                              pub confirm: bool /* true */ }   // as_peer(&self) -> PeerSettings
@@ -556,6 +556,12 @@ key its link proved; two entries with one id are refused both.
   lease, which is told back. With one that cannot be read (an unknown
   act, an `on` that names neither, nothing allowed or denied) the peer may do nothing, and the log says which. An item kept back
   is refused by its id, and by its title it is `Missing`, as one that is not there.
+- A rule with a `place` (`on = "work", place = "Operations/Mail"`, a folder or a collection as `Place::parse` reads it) is about what sits
+  there and beneath: nearer than one about the vault, farther than one about the item. The deeper place is nearer; what one of an
+  item's places denies is denied, whatever another allows. For whoever has only such a rule, an item elsewhere in the vault is
+  `Missing`, as one that is not there, and a watch of one that left the place says `gone`. A new item is judged by each of the
+  `places` its write names, which needs no `item.place` where the rule that lets it add there is about that place. The rule goes by the
+  place's name: after the place is renamed it holds for nothing.
 - `write` names an instance (its items and new ones) or one item (changes of it only). It shows those items and reads
   none. A change is written with `create_only` when it is a new item, so nothing that came meanwhile is replaced. Refused:
   a write with `options` without `item.options` or with `places` without `item.place` (a place may share an item), one of kind `session` or of an empty kind without `session.use`, one that names no instance

@@ -52,7 +52,7 @@ pub use account::{
     HARNESS_LOGIN, LOCAL_ACCOUNT, LoginAnswer, LoginForm, LoginMethodInfo, LoginOutcome,
     LoginPrompter, LoginPrompterSlot, LoginPrompterVtable, LoginRequest, MODEL_API, OPEN_URL,
     OpenUrl, PASTE_CODE, PROVIDES, PROVIDES_BY_VALUE, PROXY, RenewReport, RenewRequest, SERVICE,
-    USER_CODE, is_account_id,
+    SessionCopy, SessionCopyRequest, TakesRenewed, USER_CODE, is_account_id,
 };
 pub use account_provider::{
     AccountModelsQuery, AccountOffer, AccountProvider, AccountProviderInfo, AccountProviderOffers,
@@ -89,5 +89,5 @@ pub use spawner::{
 pub use usage::{
     Bucket, Coverage, DEFAULT_LIMIT_PHRASES, LIMIT_META_KEY, LimitHit, LimitKind, ModelSpend,
     Refill, Source, Spend, Status, USAGE_CAPABILITY, USAGE_METHOD, USAGE_NOTIFICATION,
-    USAGE_VERSION, Unit, UsageReport, UsageSupport, infer_limit, limit_kind_of,
+    USAGE_VERSION, Unit, UsageReport, UsageSupport, infer_limit, limit_kind_of, rfc3339_seconds,
 };

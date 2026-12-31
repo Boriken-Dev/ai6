@@ -1,4 +1,4 @@
-# coqui-access/providers/access/key at 7fd0eeb90aba927061b65bcd54edf3fc0be79f80, with what it inherits written out.
+# coqui-access/providers/access/key at ff0f8f358da0566ab9e99a4d926ab29ab0615e19, with what it inherits written out.
 [package]
 name = "coqui-access-key"
 description = "Hashed bearer keys in any table: authenticator, directory and account management"
@@ -21,7 +21,7 @@ path = "crates/coqui-access-kit"
 features = ["db"]
 [dev-dependencies.coqui-db]
 git = "https://github.com/Boriken-Dev/coqui-db"
-rev = "46d59acbccfd348ece4be2f04513d3b5b640d218"
+rev = "eea8f4d2e9d3a9c79b14759ee12726cf8fe0f79d"
 default-features = false
 features = ["records", "databases"]
 [dev-dependencies.tempfile]

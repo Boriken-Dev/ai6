@@ -953,12 +953,12 @@ pub struct Code;                        // as_str(), Display; Debug "Code(..)"
 pub enum Asking { Asked(Asked), Full { again_in: Duration } }             // tagged by `kind`
 pub struct Asked { pub token: String, pub code: Option<Code>, pub compare: Option<Code>, pub ends: i64,
                    pub left_s: u64, pub again_s: u32 }
-pub struct Offered { pub id: String, pub offer: String, pub ends: i64 }
+pub struct Offered { pub id: String, pub offer: String, pub ends: i64, pub left_s: u64 }
 pub enum State { Waiting, Approved, Fetched, SignedIn, Denied, Ended }
 pub struct Request { pub id: String, pub device: String, pub address: Option<IpAddr>, pub code: Option<Code>,
-                     pub compare: Option<Code>, pub made: i64, pub ends: i64, pub state: State }
+                     pub compare: Option<Code>, pub made: i64, pub ends: i64, pub left_s: u64, pub state: State }
 pub enum Lookup { Found(Request), NotFound, Refused { clears_in: Duration } }   // tagged by `kind`
-pub enum Polled { Waiting { ends: i64, again_s: u32 }, Approved(Approved), Denied, Gone }   // tagged by `kind`
+pub enum Polled { Waiting { ends: i64, left_s: u64, again_s: u32 }, Approved(Approved), Denied, Gone }   // tagged by `kind`
 pub struct Approved { pub person: String, pub by_session: Option<String>, pub device: String, pub signed_in: SignedIn }
 pub struct Pairings;
 impl Pairings {
@@ -1065,8 +1065,10 @@ looks the person up, asks `SignInPolicy`, issues with `Sessions::issue(approved.
   the person's own device shows no such code. A device whose `take` answers `None` tells the person that somebody else
   may have taken the offer, and to refuse it.
 - A host that makes no sessions gives `Approver::Person` and brings its own `Stands`.
-- **A device's clock may be wrong**, so it counts from `Asked::left_s` (`ends` less the server's clock, set by `ask`
-  and `take`) and never compares `ends` with its own.
+- **The clock of a machine that shows the time may be wrong**, so both pages, the device's and the approving person's,
+  count from `left_s` and never compare `ends` with their own. `left_s` is `ends` less the server's clock when the
+  answer is made, 0 once past: in `Asked` and `Polled::Waiting` for the device, `Offered` and `Request` for the person.
+  `approve` and `deny` do not read `Request::left_s`: a request read earlier is answered while its time runs.
 - **A device's side in Dart** is the package `coqui_access`, in this library's repository. Its host answers an approval
   with `{"kind": "approved", ..}` and its own session, never `Approved`.
 

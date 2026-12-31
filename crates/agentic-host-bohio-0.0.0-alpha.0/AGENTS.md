@@ -231,7 +231,7 @@ native, ssh and serial settings are Bohío's and take `bohio_api::Interval`; `No
 - `tests/serial.rs` (Unix): the terminal suite on a `socat` pseudo-terminal that echoes. No `socat`: skipped.
 - `tests/node.rs`: the environment and terminal suites over memory channels to Bohío's engines in the test process, and
   over loopback TCP to the `bohio serve` that `AGENTIC_HOST_TEST_BOHIO` names, with a test peers file and a client key made
-  in a private directory. Unset: the serving tests are skipped, unless `AGENTIC_HOST_TEST_REQUIRE_BOHIO` is set.
+  in a private directory. The serving tests are ignored: `-- --ignored` runs them.
 - `tests/streams.rs`: what a file handle costs a node served in the test process and what it tells: the streams the node sees
   for a copy, reads and writes elsewhere, mixed, by two handles and by threads, a full disk, a node that goes away, a dropped
   handle, an idle stream, the two bounds on streams.
