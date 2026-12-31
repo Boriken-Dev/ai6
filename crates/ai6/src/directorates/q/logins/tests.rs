@@ -298,6 +298,7 @@ backend_tests!(
     a_harness_that_was_refused_does_not_replace_the_login_and_its_home_is_put_back,
     a_blanked_login_does_not_replace_the_one_in_the_registry,
     a_login_written_back_names_the_account_it_had,
+    the_station_s_own_renewal_is_kept_whatever_account_it_names,
     a_claude_login_of_another_account_is_not_kept,
     a_renewed_copy_survives_a_read_that_cannot_answer_and_is_kept_at_the_next_good_one,
     a_login_kept_because_the_pool_account_could_not_be_read_is_warned_once,
@@ -701,7 +702,7 @@ fn a_login_written_back_names_the_account_it_had(store: &dyn Store) {
     std::fs::write(home.join(FILE), keyed.to_string()).unwrap();
     assert!(matches!(
         run.sync(&a, Some(1), NOW + 2.5).unwrap(),
-        Synced::Restored(1, "its login names another account")
+        Synced::Restored(1, "its login gained an API key")
     ));
 
     // The same account renewing its tokens is kept.
@@ -710,6 +711,59 @@ fn a_login_written_back_names_the_account_it_had(store: &dyn Store) {
         run.sync(&a, Some(1), NOW + 3.0).unwrap(),
         Synced::Renewed(2)
     );
+
+    // A harness that leaves the account's name out of the login it renewed: the old one no longer works.
+    let bare = serde_json::json!({
+        "tokens": {"id_token": "opaque", "access_token": "opaque", "refresh_token": "r3"}
+    });
+    std::fs::write(home.join(FILE), bare.to_string()).unwrap();
+    assert_eq!(
+        run.sync(&a, Some(2), NOW + 4.0).unwrap(),
+        Synced::Renewed(3)
+    );
+}
+
+/// The station's own renewal is judged by what the harness wrote, whatever account it names: refusing it would leave
+/// the Registry with a login the provider has already ended.
+fn the_station_s_own_renewal_is_kept_whatever_account_it_names(store: &dyn Store) {
+    struct Renames;
+    impl LoginRenewer for Renames {
+        fn renew(&self, _: &Account, home: &Path, _: Duration) -> RenewEnd {
+            std::fs::write(
+                home.join(FILE),
+                identified_login("user-a2", "acct-a2", "r2"),
+            )
+            .unwrap();
+            RenewEnd::Success
+        }
+    }
+    let registry = store.handle();
+    let a = station(&registry, "a");
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("logged-in");
+    std::fs::create_dir_all(dir.join(".fake")).unwrap();
+    std::fs::write(dir.join(FILE), identified_login("user-a", "acct-a", "r1")).unwrap();
+    let named = [Recipient::named("a")];
+    add_login(&a, &reference(), &dir, &files(), &named, NOW).unwrap();
+    let account = pool_account(true);
+    let logins = [(reference(), &account)];
+    let live = ["a".to_owned()];
+    let limits = limits();
+    let due = 4_000_000_000.0 - 10.0;
+    assign_renewals(
+        registry.as_ref(),
+        &logins,
+        &CommandRenewer,
+        "a",
+        &live,
+        &limits,
+        due,
+    )
+    .unwrap();
+    let scratch = root.path().join("scratch");
+    let notices = run_leases(&a, &logins, &Renames, &scratch, &limits, due).unwrap();
+    assert_eq!(notices[0].kind, NoticeKind::Renewed, "{notices:?}");
+    assert_eq!(revision(registry.as_ref()), Some(2));
 }
 
 /// A stand-in for a provider's account endpoint: an access token `NAME@N` is the account `NAME`.

@@ -179,8 +179,7 @@ impl LoginFiles {
 
     /// Why this copy is no login to keep, given the copy it would replace; `None` when it can be
     /// kept. A file gone or empty, a file that was JSON and is not, and a text the old copy held
-    /// that is now empty or gone are what a harness that was refused leaves behind; a copy that
-    /// names another account is what a Run's own commands could plant.
+    /// that is now empty or gone are what a harness that was refused leaves behind.
     fn fault_against(&self, older: &Self, files: &[String]) -> Option<&'static str> {
         for file in files {
             let Some(bytes) = self.0.get(file).filter(|bytes| !bytes.is_empty()) else {
@@ -199,11 +198,26 @@ impl LoginFiles {
             if lost_text(Some(old.root()), Some(new.root())) {
                 return Some("its harness blanked its login");
             }
-            if names_another_account(old.root(), new.root()) {
-                return Some("its login names another account");
-            }
         }
         None
+    }
+
+    /// [`LoginFiles::fault_against`] for a copy a Run's own commands could have written: one that names another
+    /// account, or holds an API key the older copy had not, is no copy to keep either.
+    fn planted_against(&self, older: &Self, files: &[String]) -> Option<&'static str> {
+        self.fault_against(older, files).or_else(|| {
+            files.iter().find_map(|file| {
+                let old = HarnessLoginDocument::read(older.0.get(file)?)?;
+                let new = HarnessLoginDocument::read(self.0.get(file)?)?;
+                if gained_api_key(Some(old.root()), new.root()) {
+                    Some("its login gained an API key")
+                } else if names_another_account(old.root(), new.root()) {
+                    Some("its login names another account")
+                } else {
+                    None
+                }
+            })
+        })
     }
 }
 
@@ -377,17 +391,14 @@ fn jwt_claims(token: &str) -> Option<HarnessLoginDocument> {
     coqui_acp_harness::account::jwt_claims(token).map(HarnessLoginDocument)
 }
 
+/// Whether both name an account in the same place and the names differ. A harness that renews its login may leave out
+/// the name its sign-in wrote, so a copy that names none is not another account's.
 fn names_another_account(old: LoginNode<'_>, new: LoginNode<'_>) -> bool {
-    if gained_api_key(Some(old), new) {
-        return true;
-    }
     let (old, new) = (identities(old), identities(new));
-    !old.is_empty()
-        && (new.is_empty()
-            || old.iter().any(|(at, value)| {
-                new.get(at)
-                    .is_some_and(|now| now.as_str() != value.as_str())
-            }))
+    old.iter().any(|(at, value)| {
+        new.get(at)
+            .is_some_and(|now| now.as_str() != value.as_str())
+    })
 }
 
 /// A new API key could send every Run of the account to another account's quota.
@@ -927,7 +938,7 @@ impl RunLogin {
         let name = sealed_name(&self.account);
         let held = vault.open(&name)?;
         let current = LoginFiles::from_value(&held.value).ok_or(VaultError::Unreadable)?;
-        if let Some(fault) = on_disk.fault_against(&current, &self.files) {
+        if let Some(fault) = on_disk.planted_against(&current, &self.files) {
             self.rewrite(&held)?;
             return Ok(Synced::Restored(held.revision, fault));
         }
@@ -1392,7 +1403,8 @@ fn renew_once(
             }));
         }
         let after = LoginFiles::read(home.path(), account.login_files(), largest_file(vault))?;
-        // A token the provider has already rotated must not be lost, whatever the exit status.
+        // A token the provider has already rotated must not be lost, whatever the exit status. Only the harness itself
+        // wrote in this home, from this login, so whose login it is is not asked: the old copy no longer works.
         if let Some(fault) = after.fault_against(&before, account.login_files()) {
             return Ok(Outcome::Failed(format!("{fault} ({})", describe(&end))));
         }
