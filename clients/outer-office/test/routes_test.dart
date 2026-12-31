@@ -115,7 +115,12 @@ void main() {
       final fromUri = OoRoute.parseUri(uri);
       expect(fromUri, fromJson, reason: uri);
       expect(fromUri.toJson(), json, reason: uri);
-      expect(OoRoute.fromLocation(Uri.parse(fromUri.location)), fromUri);
+      // The address sorts a list's values.
+      expect(
+        OoRoute.fromLocation(Uri.parse(fromUri.location)).location,
+        fromUri.location,
+        reason: uri,
+      );
       pages.add(fromUri.page);
     }
     expect(pages, OoPage.values.toSet(), reason: 'every page has a case');
@@ -194,6 +199,33 @@ void main() {
       }
       expect(refused, reason, reason: '$raw');
     }
+  });
+
+  test('a list\'s address says the search as q and the sort as one word', () {
+    final route = OoRoute.parseUri(
+      'app:/runs?state=working&sort=updated&order=desc&operation_id=G',
+    ).withField('station_id', 'a b');
+    expect(
+      route.location,
+      '/runs?operation_id=G&state=working&station_id=a+b&sort=-updated',
+    );
+    expect(OoRoute.fromLocation(Uri.parse(route.location)), route);
+    final agents = OoRoute.parseUri(
+      'app:/agents?handler=codex,claude&text=a%2Cb%2Bc&sort=agent&order=asc',
+    );
+    expect(
+      agents.location,
+      '/agents?q=a%2Cb%2Bc&handler=claude&handler=codex&sort=agent',
+    );
+    expect(
+      OoRoute.fromLocation(Uri.parse(agents.location)).listOf('handler'),
+      ['claude', 'codex'],
+    );
+    // An older link loses its search and its direction, and opens the page.
+    expect(
+      OoRoute.fromLocation(Uri.parse('/runs?state=working&text=x&order=desc')),
+      OoRoute.parseUri('app:/runs?state=working'),
+    );
   });
 
   test(

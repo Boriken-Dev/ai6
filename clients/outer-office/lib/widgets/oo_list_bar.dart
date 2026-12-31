@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:caney/shell.dart';
-import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../routes/oo_filters.dart'
@@ -128,73 +127,78 @@ class _OoListBarState<T> extends State<OoListBar<T>> {
     super.dispose();
   }
 
+  Uri _addressOf(OoRoute route) => Uri.parse(route.location);
+
+  /// The fields this bar narrows by: its facets, and whatever else the route holds as a filter.
+  Set<String> get _fields => {
+    for (final facet in widget.facets) facet.id,
+    for (final key in widget.route!.keys)
+      if (!_notFilters.contains(key) && !widget.hidden.contains(key)) key,
+  };
+
   TableFilters get _filters {
     final route = widget.route;
     if (route == null) return const TableFilters.empty();
-    final facets = {for (final facet in widget.facets) facet.id};
-    return TableFilters(
-      query: _typed ?? route['text'] ?? '',
-      chosen: {
-        for (final id in facets) id: route.listOf(id).toSet(),
-        for (final key in route.keys)
-          if (!facets.contains(key) &&
-              !_notFilters.contains(key) &&
-              !widget.hidden.contains(key))
-            key: route.listOf(key).toSet(),
-      },
+    final filters = TableFilters.fromAddress(
+      _addressOf(route),
+      facets: _fields,
     );
+    final typed = _typed;
+    return typed == null ? filters : filters.withQuery(typed);
   }
 
   void _go(OoRoute route) {
     if (route != widget.route) widget.onRoute!(route);
   }
 
-  void _search(String typed) {
-    final text = typed.trim();
+  /// Writes [next] into the route. A search the route refuses (too long) leaves the one there.
+  void _write(TableFilters next) {
+    final held = widget.route!;
+    var route = held;
+    // `without` also drops what needs the field, such as the Mission of an Operation.
+    for (final id in _fields) {
+      if (!next.chosen.containsKey(id)) route = route.without(id);
+    }
+    final address = _addressOf(route);
+    final fields = _fields.where(
+      (id) => !held.keys.contains(id) || route.keys.contains(id),
+    );
+    OoRoute saying(String query) => OoRoute.fromLocation(
+      next
+          .withQuery(query)
+          .inAddress(
+            address,
+            facets: fields,
+            sort: TableFilters.sortFrom(address),
+          ),
+    );
     try {
-      _go(widget.route!.withField('text', text.isEmpty ? null : text));
+      _go(saying(next.query));
     } on FormatException {
-      // A text the route refuses (too long) is not applied.
+      _go(saying(held['text'] ?? ''));
     }
   }
 
   void _changed(TableFilters next) {
     final now = _filters;
+    _later?.cancel();
     // "Clear filters" empties several at once.
     if (next.activeCount == 0 && now.activeCount > 1) {
-      _later?.cancel();
       setState(() => _typed = null);
       _go(widget.route!.cleared);
       return;
     }
     if (next.query != now.query) {
-      _later?.cancel();
       setState(() => _typed = next.query);
-      if (next.query.isEmpty) {
-        _search('');
-      } else {
+      if (next.query.isNotEmpty) {
         _later = Timer(
-          const Duration(milliseconds: 350),
-          () => _search(next.query),
+          const Duration(milliseconds: 400),
+          () => _write(_filters),
         );
+        return;
       }
-      return;
     }
-    var route = widget.route!;
-    for (final id in {...now.chosen.keys, ...next.chosen.keys}) {
-      final before = now.chosen[id] ?? const <String>{};
-      final after = next.chosen[id] ?? const <String>{};
-      if (setEquals(before, after)) continue;
-      if (after.isEmpty) {
-        route = route.without(id);
-        continue;
-      }
-      final many =
-          before.length > 1 ||
-          widget.facets.any((each) => each.id == id && each.multiple);
-      route = route.withField(id, many ? after.toList() : after.single);
-    }
-    _go(route);
+    _write(next);
   }
 
   @override

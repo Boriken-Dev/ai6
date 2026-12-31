@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../settings/oo_settings.g.dart';
 
+import 'package:caney/shell.dart' show TableFilters;
 import 'package:flutter/foundation.dart' show immutable, listEquals;
 
 import '../held/held_briefs_page.dart' show isInvisible;
@@ -173,12 +174,69 @@ class OoRoute {
     return _checked(page, values);
   }
 
-  /// Parses a web location, the part of the URL after `#`: `/missions?state=failed`. The
-  /// bare `/` is Overview.
+  /// Parses a web location, the part of the URL after `#`, as [TableFilters] writes a list's
+  /// address: `q` is the search, a list field is named once for each value (or comma-joined)
+  /// and `sort=-updated` sorts the other way. The bare `/` is Overview.
   factory OoRoute.fromLocation(Uri location) {
-    final text = location.toString();
-    if (text.isEmpty || text == '/') return const OoRoute(OoPage.overview);
-    return OoRoute.parseUri('app:$text');
+    final address = location.toString();
+    if (address.isEmpty || address == '/') {
+      return const OoRoute(OoPage.overview);
+    }
+    if (!location.path.startsWith('/')) {
+      throw const FormatException('a web location starts with /');
+    }
+    final page = _named(location.path.substring(1));
+    final keys = <String>[];
+    final pairs = <String>[];
+    for (final pair in location.hasQuery ? location.query.split('&') : const []) {
+      final equals = pair.indexOf('=');
+      if (equals <= 0) {
+        throw const FormatException('a query parameter is key=value');
+      }
+      final key = pair.substring(0, equals);
+      // A link written before the address said these as `q` and `sort`.
+      if (key == 'text' || key == 'order') continue;
+      final field = _field(page, key == 'q' ? 'text' : key);
+      final many =
+          field.kind == RouteKind.states || field.kind == RouteKind.list;
+      if (!many && keys.contains(key)) {
+        throw FormatException('$key appears twice');
+      }
+      for (final value in [
+        if (many)
+          ...pair.substring(equals + 1).split(',')
+        else
+          pair.substring(equals + 1),
+      ]) {
+        try {
+          Uri.decodeQueryComponent(value);
+        } on Object {
+          throw FormatException('$key is not percent-encoded UTF-8');
+        }
+        pairs.add('$key=$value');
+      }
+      keys.add(key);
+    }
+    final query = location.replace(query: pairs.join('&'));
+    final facets = {...keys}..removeAll(const ['q', 'sort']);
+    final filters = TableFilters.fromAddress(query, facets: facets);
+    final sort = TableFilters.sortFrom(query);
+    return _checked(page, [
+      if (keys.contains('q')) ('text', filters.query),
+      for (final key in facets)
+        (
+          key,
+          switch (_field(page, key).kind) {
+            RouteKind.states || RouteKind.list => filters.chosen[key]!.toList(),
+            _ => filters.chosen[key]!.single,
+          },
+        ),
+      if (sort != null) ...[
+        ('sort', sort.column),
+        if (_fields(page).any((field) => field.name == 'order'))
+          ('order', sort.ascending ? 'asc' : 'desc'),
+      ],
+    ]);
   }
 
   /// The JSON form.
@@ -197,8 +255,32 @@ class OoRoute {
     return query.isEmpty ? 'app:/${page.id}' : 'app:/${page.id}?$query';
   }
 
-  /// The web location: the link form without `app:`.
-  String get location => toUri().substring('app:'.length);
+  /// The web location, in [TableFilters]' form of a list's address; [toUri] is the gateway's.
+  String get location {
+    final plain = [
+      for (final key in keys)
+        if (key != 'text' && key != 'sort' && key != 'order') key,
+    ];
+    final order = this['order'];
+    // Missions are newest first unless told otherwise, so only there does an order alone
+    // name a column.
+    final missions = page == OoPage.missions;
+    final column =
+        this['sort'] ?? (missions && order != null ? 'updated' : null);
+    final ascending = order == null
+        ? !(missions && column == 'updated')
+        : order == 'asc';
+    return TableFilters(
+          query: this['text'] ?? '',
+          chosen: {for (final key in plain) key: listOf(key).toSet()},
+        )
+        .inAddress(
+          Uri(path: '/${page.id}'),
+          facets: plain,
+          sort: column == null ? null : (column: column, ascending: ascending),
+        )
+        .toString();
+  }
 
   /// The web address of this route in the app the gateway at [origin] serves: `<origin>/#<route>`.
   Uri addressAt(Uri origin) => Uri.parse('${origin.origin}/#$location');

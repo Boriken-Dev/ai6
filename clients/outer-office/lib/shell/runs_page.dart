@@ -406,7 +406,6 @@ class _RunsPageState extends State<RunsPage> {
                     if (wide) _viewChoice(),
                     OoSortMenu(route: list, onRoute: _listRouted),
                   ],
-                  // Narrower, the search, four facets and the view choice take two or three rows.
                 ),
               Expanded(
                 child: runs.isEmpty

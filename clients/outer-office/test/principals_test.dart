@@ -117,7 +117,7 @@ void main() {
       final board = _board(asked);
       addTearDown(board.dispose);
       // The records come first and the names after them; nothing polls the audit again.
-      await openAt(tester, board, '/audit?text=lovelace');
+      await openAt(tester, board, '/audit?q=lovelace');
       expect(find.textContaining('Ada Lovelace'), findsNWidgets(2));
       expect(find.text('ghost-1'), findsNothing);
     },

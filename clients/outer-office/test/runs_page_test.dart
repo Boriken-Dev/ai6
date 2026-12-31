@@ -305,7 +305,8 @@ void main() {
     await tester.tap(find.text('Table'));
     await tester.pumpAndSettle();
     expect(OoTablePreferences.runsAsTable.value, isTrue);
-    expect(find.byType(SearchField), findsOneWidget);
+    // The table's bar, folded where its filters do not fit beside its tools.
+    expect(find.byTooltip('Search'), findsOneWidget);
     expect(_row('a-1'), findsNothing);
   });
 
@@ -1247,7 +1248,7 @@ void main() {
       await _show(tester, demoBoard(), 1400);
       expect(find.byKey(const ValueKey('runs-view')), findsOneWidget);
       // The table's search alone: the list's bar is not drawn over it.
-      expect(find.byType(SearchField), findsOneWidget);
+      expect(find.byTooltip('Search'), findsOneWidget);
       expect(find.byKey(const ValueKey('current row')), findsNothing);
       await tester.tap(find.text('release-2-4'));
       await tester.pumpAndSettle();

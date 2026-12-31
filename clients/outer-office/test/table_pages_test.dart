@@ -177,12 +177,15 @@ void main() {
       size: const Size(1800, 1200),
     );
     expect(listedRows(tester).length, 9);
+    // The table's filters do not fit beside its tools: the search is a button.
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(SearchField), 'run-021');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(listedRows(tester), ['preview-run-021']);
     expect(
-      reported.any((call) => '${call.arguments}'.contains('text=run-021')),
+      reported.any((call) => '${call.arguments}'.contains('q=run-021')),
       isTrue,
     );
   });
