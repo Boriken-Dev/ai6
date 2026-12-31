@@ -21,7 +21,10 @@ use crate::directorates::registry::store::AuditRecord;
 
 /// The scope of the charge that keeps `operation`: its own, an ancestor's, else the one it would
 /// have of its own.
-pub(in crate::station::server) fn keeper_scope(state: &DaemonState, operation: &str) -> ChargeScope {
+pub(in crate::station::server) fn keeper_scope(
+    state: &DaemonState,
+    operation: &str,
+) -> ChargeScope {
     let current = state.current();
     let keeper = current.roster.charge_keeper(operation).unwrap_or(operation);
     ChargeScope::Operation(keeper.to_owned())

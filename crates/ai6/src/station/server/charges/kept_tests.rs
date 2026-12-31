@@ -13,8 +13,8 @@ use crate::directorates::m::policies::{PoliciesRecord, PolicyLayers};
 use crate::directorates::m::roster::Roster;
 use crate::directorates::registry::approvals::ApprovalStatus;
 use crate::directorates::registry::cables::{
-    CableAction, CableEndpoint, CableGrant, CablePolicy, CablePrincipal, CableRelay,
-    CableSendRequest, CableTarget, CableScope,
+    CableAction, CableEndpoint, CableGrant, CablePolicy, CablePrincipal, CableRelay, CableScope,
+    CableSendRequest, CableTarget,
 };
 use crate::directorates::registry::reports::{ReportFiler, ReportScope};
 use crate::directorates::registry::runs::{NewRun, RunLaunch, RunResult, RunUpdate};
@@ -108,12 +108,18 @@ async fn a_childs_ended_mission_wakes_the_parents_charge_and_is_settled_by_it() 
     ended(&state, "H", "H-1");
 
     let told = wake_text(&state, "operation:G").await;
-    assert!(told.contains("H-1") && told.contains("\"operation\": \"H\""), "{told}");
+    assert!(
+        told.contains("H-1") && told.contains("\"operation\": \"H\""),
+        "{told}"
+    );
     let own = desk(&state, "G");
     assert!(own.missions().unwrap().contains("H-1"));
     own.decide(&"H-1".to_owned(), "failed", "nothing was delivered", None)
         .unwrap();
-    assert_eq!(decided_by(&state, "H-1").as_deref(), Some("charge:operation:G"));
+    assert_eq!(
+        decided_by(&state, "H-1").as_deref(),
+        Some("charge:operation:G")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -125,7 +131,10 @@ async fn a_mission_two_levels_down_is_kept_by_the_charge_at_the_top() {
     assert_eq!(state.roster.charge_keeper("J"), Some("G"));
     assert_eq!(state.roster.charge_keeps("G"), ["G", "H", "J", "K"]);
     let told = wake_text(&state, "operation:G").await;
-    assert!(told.contains("J-1") && told.contains("\"operation\": \"J\""), "{told}");
+    assert!(
+        told.contains("J-1") && told.contains("\"operation\": \"J\""),
+        "{told}"
+    );
     desk(&state, "G")
         .decide(&"J-1".to_owned(), "failed", "nothing was delivered", None)
         .unwrap();
@@ -141,7 +150,10 @@ async fn a_child_with_its_own_charge_is_left_alone() {
     assert_eq!(state.roster.charge_keeps("G"), ["G", "K"]);
     assert_eq!(state.roster.charge_keeps("H"), ["H", "J"]);
     let parent = wake_text(&state, "operation:G").await;
-    assert!(!parent.contains("H-1") && !parent.contains("J-1"), "{parent}");
+    assert!(
+        !parent.contains("H-1") && !parent.contains("J-1"),
+        "{parent}"
+    );
     let child = wake_text(&state, "operation:H").await;
     assert!(child.contains("H-1") && child.contains("J-1"), "{child}");
     let own = desk(&state, "G");
@@ -345,7 +357,10 @@ fn the_parents_charge_assesses_a_childs_report() {
     )
     .unwrap();
     state.intake.file_report(&report).unwrap();
-    assert_eq!(area::unassessed(&state, &ChargeScope::Operation("G".to_owned())), 1);
+    assert_eq!(
+        area::unassessed(&state, &ChargeScope::Operation("G".to_owned())),
+        1
+    );
 
     let call = AssessCall {
         report: report.id.clone(),
@@ -354,7 +369,10 @@ fn the_parents_charge_assesses_a_childs_report() {
         ..AssessCall::default()
     };
     desk(&state, "G").assess(call).unwrap();
-    assert_eq!(area::unassessed(&state, &ChargeScope::Operation("G".to_owned())), 0);
+    assert_eq!(
+        area::unassessed(&state, &ChargeScope::Operation("G".to_owned())),
+        0
+    );
 }
 
 #[test]

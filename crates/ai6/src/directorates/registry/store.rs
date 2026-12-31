@@ -2705,7 +2705,8 @@ impl BriefStore for FileRegistry {
             number,
             meta,
         };
-        let record = serde_json::to_vec(&LeaseRecord::from_lease(&lease)).map_err(io::Error::other)?;
+        let record =
+            serde_json::to_vec(&LeaseRecord::from_lease(&lease)).map_err(io::Error::other)?;
         // Claimed first: a crash before the old record goes leaves it finished and claimed.
         fs::create_dir_all(self.root.join("claimed"))?;
         self.write_brief(
@@ -2713,7 +2714,10 @@ impl BriefStore for FileRegistry {
             &filed.brief,
         )?;
         self.write_atomic(&attempts_path, number.to_string().as_bytes())?;
-        self.write_atomic(&self.root.join("leases").join(format!("{key}.json")), &record)?;
+        self.write_atomic(
+            &self.root.join("leases").join(format!("{key}.json")),
+            &record,
+        )?;
         let finished = self.root.join(&filed.state);
         for suffix in ["outcome.json", "reported", "provenance", "log", "json"] {
             match fs::remove_file(finished.join(format!("{key}.{suffix}"))) {

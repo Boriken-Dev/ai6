@@ -968,9 +968,7 @@ where
             .collect()
     })
     .keeps(move |agent, own, operation| {
-        let roster = keeps_live
-            .roster()
-            .unwrap_or_else(|| keeps_roster.clone());
+        let roster = keeps_live.roster().unwrap_or_else(|| keeps_roster.clone());
         cables_keeper(&roster, agent, own, operation)
     })
     .residents(move |target| {

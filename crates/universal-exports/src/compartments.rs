@@ -852,7 +852,10 @@ pub(crate) async fn mission_products(
                 registry.as_ref(),
                 &mission,
                 now,
-                roster.as_deref().and_then(crate::roster::roster_of).as_ref(),
+                roster
+                    .as_deref()
+                    .and_then(crate::roster::roster_of)
+                    .as_ref(),
             )
             .unwrap_or_else(|error| {
                 tracing::warn!("the Run of Mission {mission:?} was not read: {error}");

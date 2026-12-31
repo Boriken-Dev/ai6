@@ -156,9 +156,10 @@ impl AreaDesk {
     fn allows(&self, view: &MissionView) -> Result<(), String> {
         let ours = match &self.scope {
             ChargeScope::M => true,
-            ChargeScope::Operation(own) => view.operation.as_deref().is_some_and(|operation| {
-                area::keeps(&self.state.current().roster, own, operation)
-            }),
+            ChargeScope::Operation(own) => view
+                .operation
+                .as_deref()
+                .is_some_and(|operation| area::keeps(&self.state.current().roster, own, operation)),
             ChargeScope::Station(own) => view.station.as_deref() == Some(own.as_str()),
             ChargeScope::EveryStation => false,
         };

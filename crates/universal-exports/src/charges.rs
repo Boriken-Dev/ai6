@@ -8,7 +8,6 @@
 //! and needs `charge.converse`, since the logbook is what attaching replays. Both read the
 //! Registry and the roster and are not audited, as the roster's reads are not.
 
-use std::collections::BTreeMap;
 use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed, unix_timestamp};
 use ai6::directorates::m::charges::{
     ChargeDefinition, ChargeScope, EVERY_STATION_SCOPE, coverage_gaps,
@@ -25,6 +24,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// How a charge's Agent reaches its model, from the roster.
 #[derive(Serialize, Deserialize)]
@@ -533,7 +533,9 @@ async fn sources(gateway: &Gateway) -> Result<Sources, ApiError> {
     let source = gateway.roster.clone();
     let kept = tokio::task::spawn_blocking(move || {
         let roster = source.as_deref().and_then(crate::roster::roster_of);
-        roster.map(|roster| kept_scopes(&roster)).unwrap_or_default()
+        roster
+            .map(|roster| kept_scopes(&roster))
+            .unwrap_or_default()
     })
     .await
     .map_err(|_| ApiError::internal())?;

@@ -200,7 +200,9 @@ impl<'a> RunWaits<'a> {
         if known.handed.contains(&Handoff::M.target(run)) {
             return known.able(M_SCOPE, self.now).map_err(|(why, _)| why);
         }
-        let keeper = self.roster.and_then(|roster| roster.charge_keeper(operation));
+        let keeper = self
+            .roster
+            .and_then(|roster| roster.charge_keeper(operation));
         let own = ChargeScope::Operation(keeper.unwrap_or(operation).to_owned()).to_string();
         // M's charge covers for a charge nothing runs, and not for one that is only out of room.
         known.able(&own, self.now).or_else(|(why, unkept)| {

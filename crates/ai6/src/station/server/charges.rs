@@ -35,6 +35,8 @@ pub(super) mod decide;
 mod detail;
 #[cfg(feature = "cables-mcp")]
 pub(super) mod keep;
+#[cfg(all(test, feature = "cables-mcp"))]
+mod kept_tests;
 pub(super) mod notice;
 #[cfg(feature = "cables-mcp")]
 pub(super) mod oversight;
@@ -45,8 +47,6 @@ mod steering;
 pub(super) mod triage;
 mod turn;
 pub(super) mod unowned;
-#[cfg(all(test, feature = "cables-mcp"))]
-mod kept_tests;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -444,10 +444,7 @@ impl Live {
     /// event, and, once it has stood through `after` turns, the health event too. The second is the
     /// IDs offered. Nothing here is keyed: it is offered at every wake until it is used, answered
     /// or lapsed, and offering it wakes nothing.
-    fn standing_events(
-        &self,
-        after: Option<u64>,
-    ) -> (Vec<ChargeEvent>, Vec<String>) {
+    fn standing_events(&self, after: Option<u64>) -> (Vec<ChargeEvent>, Vec<String>) {
         let mut events = Vec::new();
         let mut offered = Vec::new();
         let Ok(standing) = self.approvals.lock() else {
@@ -1495,7 +1492,11 @@ fn refresh_approvals(state: &DaemonState, live: &Live, own: &str) -> bool {
     let Ok(mut standing) = live.approvals.lock() else {
         return false;
     };
-    standing.retain(|id, _| unused.iter().any(|(_, approval)| &approval.request.id == id));
+    standing.retain(|id, _| {
+        unused
+            .iter()
+            .any(|(_, approval)| &approval.request.id == id)
+    });
     for (operation, approval) in unused {
         let request = &approval.request;
         let held = standing
@@ -1877,7 +1878,10 @@ fn look_at_area(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
         .stuck
         .iter()
         .map(|stuck| {
-            let operation = stuck.view.as_ref().and_then(|view| view.operation.as_deref());
+            let operation = stuck
+                .view
+                .as_ref()
+                .and_then(|view| view.operation.as_deref());
             // Run IDs, handles and reasons are AI6's own words; nothing here is written outside.
             ChargeEvent::new(
                 "stuck",
@@ -2741,9 +2745,7 @@ async fn run_turn(
     let asked: Vec<(String, String)> = events
         .iter()
         .filter_map(|event| match &event.detail {
-            Detail::QuestionWords(words) => {
-                Some((words.operation.clone(), words.request.clone()))
-            }
+            Detail::QuestionWords(words) => Some((words.operation.clone(), words.request.clone())),
             _ => None,
         })
         .collect();

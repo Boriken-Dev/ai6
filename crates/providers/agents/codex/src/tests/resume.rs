@@ -5,7 +5,12 @@ use super::*;
 #[test]
 fn a_threads_rollout_is_found_under_codex_home() {
     let home = tempfile::tempdir().unwrap();
-    let day = home.path().join("sessions").join("2026").join("11").join("04");
+    let day = home
+        .path()
+        .join("sessions")
+        .join("2026")
+        .join("11")
+        .join("04");
     std::fs::create_dir_all(&day).unwrap();
     let file = day.join("rollout-2026-11-04T10-00-00-0195-thread.jsonl");
     std::fs::write(&file, "{}\n").unwrap();

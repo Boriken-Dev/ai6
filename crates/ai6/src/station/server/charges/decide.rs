@@ -228,11 +228,7 @@ impl DecisionDesk {
     /// verifying.
     pub(in crate::station::server) fn missions(&self) -> Result<String, String> {
         let mut latest: BTreeMap<String, RunRecord> = BTreeMap::new();
-        let kept = if self.any {
-            Vec::new()
-        } else {
-            self.kept()
-        };
+        let kept = if self.any { Vec::new() } else { self.kept() };
         let find = |asked: fn() -> RunQuery| -> Result<Vec<RunRecord>, String> {
             let intake = &self.state.intake;
             let asked: Vec<RunQuery> = if self.any {
@@ -244,7 +240,11 @@ impl DecisionDesk {
             };
             let mut found = Vec::new();
             for query in asked {
-                found.extend(intake.find_runs(&query).map_err(|error| error.to_string())?);
+                found.extend(
+                    intake
+                        .find_runs(&query)
+                        .map_err(|error| error.to_string())?,
+                );
             }
             Ok(found)
         };
