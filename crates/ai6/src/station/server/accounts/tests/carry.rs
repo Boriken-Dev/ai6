@@ -267,7 +267,7 @@ async fn resume_names_the_soonest_account_when_none_has_room_and_takes_one_that_
             }),
         )
     };
-    let refused = resume().await.err().expect("no account has room");
+    let refused = resume().await.expect_err("no account has room");
     let soonest = crate::wire::times::moment(POOLED_RESET as f64);
     assert!(
         refused.1.0.error.contains(&soonest),

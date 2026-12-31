@@ -326,7 +326,7 @@ fn sign_in(stream: &dyn LinkStream, orders: &Sender<SignInOrder>, words: &Sender
     };
     orders.send(order).unwrap();
     stream.send(&encode(&state).unwrap()).unwrap();
-    while let Ok(Some(bytes)) = stream.receive(None) {
+    if let Ok(Some(bytes)) = stream.receive(None) {
         let word: SignInWord = decode(&bytes).unwrap();
         words.send(word.clone()).unwrap();
         state.end(match word {
@@ -338,7 +338,6 @@ fn sign_in(stream: &dyn LinkStream, orders: &Sender<SignInOrder>, words: &Sender
             SignInWord::Here => panic!("the gateway keeps that to itself"),
         });
         stream.send(&encode(&state).unwrap()).unwrap();
-        break;
     }
     stream.close();
 }
