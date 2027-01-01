@@ -48,6 +48,16 @@ pub(crate) struct Made {
     pub(crate) created_at: u64,
 }
 
+/// The ambient credentials of `report` that the look before it did not find: the look repeats
+/// every few minutes, and a line for each one each time would bury the rest of the log.
+fn newly_ambient<'a>(before: Option<&ProbeReport>, report: &'a ProbeReport) -> Vec<&'a String> {
+    report
+        .ambient
+        .iter()
+        .filter(|found| before.is_none_or(|before| !before.ambient.contains(found)))
+        .collect()
+}
+
 #[derive(Default)]
 struct Probe {
     capabilities: Option<Capabilities>,
@@ -516,12 +526,12 @@ impl Entry {
                 .spawn(move || {
                     let report =
                         provision::probe(&client, &capabilities, &theater, &provision_limits);
-                    for ambient in &report.ambient {
-                        tracing::warn!(
-                            "Theater {theater_id:?}: ambient credential on the Theater: {ambient}"
-                        );
-                    }
                     if let Ok(mut probe) = state.lock() {
+                        for ambient in newly_ambient(probe.report.as_ref(), &report) {
+                            tracing::warn!(
+                                "Theater {theater_id:?}: ambient credential on the Theater: {ambient}"
+                            );
+                        }
                         probe.reporting = false;
                         probe.reported = Some(Instant::now());
                         probe.report = Some(report);
@@ -946,6 +956,20 @@ mod tests {
                 ..Default::default()
             })
         }
+    }
+
+    #[test]
+    fn an_ambient_credential_is_logged_again_only_when_the_last_look_did_not_find_it() {
+        let found = |ambient: &[&str]| ProbeReport {
+            ambient: ambient.iter().map(ToString::to_string).collect(),
+            ..Default::default()
+        };
+        let first = found(&["a key"]);
+        assert_eq!(newly_ambient(None, &first), ["a key"]);
+        assert!(newly_ambient(Some(&first), &first).is_empty());
+        let more = found(&["a key", "a login"]);
+        assert_eq!(newly_ambient(Some(&first), &more), ["a login"]);
+        assert_eq!(newly_ambient(Some(&found(&[])), &first), ["a key"]);
     }
 
     #[test]
