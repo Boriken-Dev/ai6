@@ -65,6 +65,7 @@ pub(super) fn spawn_event_pump_with_monitor(
         let mut tape = contexts::EventTape::new(state.intake.limits().contexts.context_bytes);
         let mut last_run: Option<RunId> = None;
         let launched = Launched::of(&state, &mission_id);
+        let mut words = last_words::LastWords::new(state.intake.limits().runs.final_report_bytes);
         // The first time the conversation fills its model's window it is shortened in this
         // session and the work goes on; the second time the Mission starts a fresh Run.
         let mut window_retried = false;
@@ -120,6 +121,7 @@ pub(super) fn spawn_event_pump_with_monitor(
                     monitor.record_event(&event);
                     attached.room.publish_event(&event);
                     tape.record(&event);
+                    let closing = words.follow(&event);
                     state.ledgers.event(
                         &state,
                         &mission_id,
@@ -238,21 +240,15 @@ pub(super) fn spawn_event_pump_with_monitor(
                         event
                     };
                     if event.kind == "completed" {
-                        verdicts::file_final_report(&state, &mission_id, event.text.as_deref());
-                        vetting::review_completed(&state, &mission_id, event.text.as_deref());
-                        review::reviewer_answered(&state, &mission_id, event.text.as_deref());
+                        let said = event.text.as_ref().filter(|text| !text.trim().is_empty());
+                        let closing = said.cloned().or(closing);
+                        let closing = closing.as_deref();
+                        verdicts::file_final_report(&state, &mission_id, closing);
+                        vetting::review_completed(&state, &mission_id, closing);
+                        review::reviewer_answered(&state, &mission_id, closing);
                         if trial.is_none()
-                            && (review::holds_plan(
-                                &state,
-                                &mission_id,
-                                &run,
-                                event.text.as_deref(),
-                            ) || review::holds_output(
-                                &state,
-                                &mission_id,
-                                &run,
-                                event.text.as_deref(),
-                            ))
+                            && (review::holds_plan(&state, &mission_id, &run, closing)
+                                || review::holds_output(&state, &mission_id, &run, closing))
                         {
                             break;
                         }
@@ -1192,6 +1188,13 @@ mod tests {
                 .map(|denial| (denial.tool.as_str(), denial.target.as_deref()))
                 .collect::<Vec<_>>(),
             [("Write", Some("/work/a.txt")), ("Bash", None)]
+        );
+        // The turn's end said nothing, so what was streamed last is the Run's report.
+        let run = run_hold(&state, "mission-1").expect("the Mission has its Run");
+        let report = state.intake.final_report(&run.id).unwrap();
+        assert_eq!(
+            report.map(|report| report.text).as_deref(),
+            Some("Two calls were refused; the rest is finished.")
         );
         // The state changes just before its event is queued.
         let deadline = std::time::Instant::now() + Duration::from_secs(120);

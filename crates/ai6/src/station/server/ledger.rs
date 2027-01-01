@@ -76,6 +76,12 @@ impl<'a> LineMeta<'a> {
 /// The harness name a Station's ledger header carries.
 const ORIGIN: &str = "ai6";
 
+/// Whether an event of this kind only counts, or says the Agent is busy: text after it goes on with
+/// the message before it.
+pub(super) fn leaves_the_answer_open(kind: &str) -> bool {
+    matches!(kind, TURN_FACTS_EVENT | "usage" | "model-usage" | "working")
+}
+
 /// The time as RFC 3339 in whole seconds, UTC.
 fn stamp(at: f64) -> String {
     time::OffsetDateTime::from_unix_timestamp(at.max(0.0) as i64)
@@ -310,10 +316,7 @@ impl MissionLedger {
     /// An event the Run `run` reported.
     pub(super) fn event(&mut self, run: Option<&str>, event: &AgentEvent, at: f64) {
         // Anything the Run does ends the text before it, but what only counts or says it is busy.
-        if !matches!(
-            event.kind.as_str(),
-            TEXT_EVENT | TURN_FACTS_EVENT | "usage" | "model-usage" | "working"
-        ) {
+        if event.kind != TEXT_EVENT && !leaves_the_answer_open(&event.kind) {
             self.write_said();
         }
         match event.kind.as_str() {

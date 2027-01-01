@@ -119,7 +119,8 @@ pub(super) struct MockDeniedConfig {
     command: Option<String>,
 }
 
-/// A provider whose harness refuses calls of `Write` and `Bash` in a turn that then completes,
+/// A provider whose harness refuses calls of `Write` and `Bash` in a turn that then says so and
+/// completes without saying it again,
 /// and which reports each line of its settings as a notice.
 #[derive(Provider)]
 #[provider(
@@ -177,7 +178,9 @@ impl AgentHandler for MockDeniedHandler {
                     ),
                     ..event(DENIED_EVENT, "Write, Bash")
                 },
-                event("completed", "finished"),
+                event("text", "Two calls were refused; "),
+                event("text", "the rest is finished."),
+                AgentEvent::new("completed", None),
             ])),
         }
         .into_object())

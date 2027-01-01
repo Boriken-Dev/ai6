@@ -48,6 +48,7 @@ mod host_relay;
 mod intake;
 #[cfg(feature = "cables-mcp")]
 mod issues;
+mod last_words;
 mod launch;
 #[cfg(test)]
 mod lease_tests;
