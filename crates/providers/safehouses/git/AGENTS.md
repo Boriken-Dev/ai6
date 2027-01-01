@@ -211,7 +211,7 @@ run for a copy as "Every command" below says.
     trial's clone and the list of unpushed commits read the objects from a directory of the provider's
     own, where each file is taken as it is looked at (a second name for the file, or on another file
     system the open file or a copy, within `copy_bytes`), so what the object directory leads to
-    after that changes nothing. A trial's checkout is held to the same rule; a new copy is not. Addresses are compared by host and path, whatever the scheme, user, port and `.git`.
+    after that changes nothing. A file with two names (a hard link) counts as the checkout's own: nothing tells them apart. A trial's checkout is held to the same rule; a new copy is not. Addresses are compared by host and path, whatever the scheme, user, port and `.git`.
   - A submodule's git directory lies in the checkout's repository or its working tree. One elsewhere is
     not read: the submodule counts as changed, and a save is refused, naming it (`git submodule
     absorbgitdirs` brings it in).
