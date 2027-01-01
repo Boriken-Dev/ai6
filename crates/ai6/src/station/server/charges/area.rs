@@ -729,7 +729,9 @@ fn charges_not_kept(
         let grace = kept
             .as_ref()
             .and_then(|charge| charge.settings.wake_missed_after.get());
-        if let (Some(due), Some(grace)) = (record.next_wake, grace) {
+        // It is not woken before the wait its last failure set is over, as at an account's limit.
+        let held_until = record.failing.as_ref().map_or(0.0, |it| it.retry_after);
+        if let (Some(due), Some(grace)) = (record.next_wake.map(|due| due.max(held_until)), grace) {
             let overdue = due + grace.as_secs_f64();
             if record.lease_expires > now
                 && record.running_since.is_none()
@@ -774,7 +776,13 @@ fn charges_not_kept(
                 .rev()
                 .find(|entry| entry.kind == "turn" || entry.kind == "turn-refused")
                 .filter(|entry| entry.kind == "turn-refused")
-                .map(|entry| (entry.at, "its last turn did not run".to_owned()))
+                .filter(|_| record.running_since.is_none())
+                .map(|entry| {
+                    (
+                        entry.at.max(held_until),
+                        "its last turn did not run".to_owned(),
+                    )
+                })
         };
         if let Some((since, why)) = failing.or_else(refused)
             && now - since >= after

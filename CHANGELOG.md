@@ -252,6 +252,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Outer Office: Tab no longer goes round between the looks on the Appearance page and a control beside them (caney `c7c7ff9f`).
+- **M leaves a charge that waits for an account's limit alone:** the wait was taken for a missed wake, and M restarted the charge
+  as the limit ended.
 - **The log of a Station's node is read on Windows too.** `station_logs` and `ai6ctl stations logs` with `node` refused it there.
 - **A deleted Mission leaves the board at once:** the Run of a Mission deleted soon after it ended could stay listed until the
   gateway next read all its Runs.

@@ -726,7 +726,7 @@ async fn an_operation_charge_settles_its_own_missions_and_not_another_operations
 
 // ---- Acts are checked before they are taken, and text does not cross unchecked ----
 
-use crate::directorates::registry::charges::{ChargeLogEntry, ChargeUpdate};
+use crate::directorates::registry::charges::{ChargeFailing, ChargeLogEntry, ChargeUpdate};
 use crate::station::server::charges::keep::AreaDesk;
 
 /// A desk for the charge of `scope`, kept by `agent`, on `state`.
@@ -1488,6 +1488,11 @@ async fn a_charge_past_its_next_wake_by_wake_missed_after_degrades_the_station_n
         "{}",
         found[0].reason
     );
+    state.charges.wait_of_until(&scope(tag), unix_now() + 100.0);
+    assert!(
+        wake_degradations(&state).is_empty(),
+        "held back, not missed"
+    );
     // Evidence only: it changed nothing about the schedule.
     assert_eq!(turns(&state, tag), 0);
     charges::close_all(&state).await;
@@ -1561,6 +1566,67 @@ async fn m_is_told_of_a_charge_that_missed_its_wake_while_holding_its_lease() {
         "{:?}",
         survey.stuck
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m_is_not_told_of_a_charge_that_waits_for_its_accounts_limit_to_end() {
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("v6", "stn-v6");
+    let state = kit(
+        root.path(),
+        tag,
+        station,
+        ("stuck_charge_after = 60\nwake_missed_after = 60\n", true),
+        "",
+    );
+    let held = state
+        .intake
+        .claim_charge(
+            &scope(tag),
+            &format!("s{tag}"),
+            "elsewhere",
+            Duration::from_secs(600),
+        )
+        .unwrap();
+    let now = unix_now();
+    let back = now + 100.0;
+    state
+        .intake
+        .update_charge(
+            &scope(tag),
+            "elsewhere",
+            held.fence,
+            None,
+            ChargeUpdate::default()
+                .log(ChargeLogEntry::new(
+                    "turn-refused",
+                    "woke for control but took no turn: no route has room",
+                    now - 5000.0,
+                ))
+                .next_wake(Some(now - 5000.0))
+                .turn_failure(ChargeFailing::new("no route has room").retry_after(back))
+                .turn_ended(true),
+        )
+        .unwrap();
+    let m = state.roster.charges().get("m").cloned().unwrap();
+    let told = |at: f64| {
+        let (looking, charge) = (state.clone(), m.clone());
+        async move {
+            off_the_workers(move || {
+                charges::area::survey(&looking, &charge, &mut BTreeMap::new(), at)
+            })
+            .await
+            .stuck
+            .into_iter()
+            .filter(|stuck| stuck.charge.as_deref() == Some(scope(tag).as_str()))
+            .map(|stuck| stuck.condition)
+            .collect::<Vec<_>>()
+        }
+    };
+    assert!(told(now).await.is_empty(), "it waits");
+    assert!(told(back + 1.0).await.is_empty(), "the limit just ended");
+    assert_eq!(told(back + 70.0).await, ["charge-failing"]);
+    assert_eq!(told(back + 130.0).await, ["charge-wake-missed"]);
 }
 
 /// Makes `state` follow the configuration under `root`, so an edit applied by `reload::poll` reaches

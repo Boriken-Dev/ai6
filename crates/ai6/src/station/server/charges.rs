@@ -178,7 +178,9 @@ impl ChargeDesk {
                     .ok()
                     .and_then(|due| *due)
                     .flatten()?;
-                let late = now - due;
+                // It is not woken before the wait its last failure set is over.
+                let held_until = live.retry_at.lock().map_or(0.0, |at| *at);
+                let late = now - due.max(held_until);
                 (late > grace.as_secs_f64()).then(|| (live.scope.to_string(), late as u64))
             })
             .collect()
@@ -223,10 +225,16 @@ impl ChargeDesk {
     /// Lets the charge `scope` be woken at once, as the tests move past a wait.
     #[cfg(test)]
     pub(super) fn end_wait_of(&self, scope: &str) {
+        self.wait_of_until(scope, 0.0);
+    }
+
+    /// Holds the charge `scope` back until `until`, as a failed turn does.
+    #[cfg(test)]
+    pub(super) fn wait_of_until(&self, scope: &str, until: f64) {
         if let Some(live) = self.get(scope)
             && let Ok(mut at) = live.retry_at.lock()
         {
-            *at = 0.0;
+            *at = until;
         }
     }
 

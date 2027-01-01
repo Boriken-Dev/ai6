@@ -319,7 +319,8 @@ open work, and the longer wait of unchanged notices above; absent when that is `
 due more than `wake_missed_after` seconds ago (600 by default; `none` never) with no turn begun makes
 the Station report itself `degraded` with a `charge-wake` entry naming it, and M's charge is told as a
 `stuck` event of condition `charge-wake-missed`. It is evidence and changes nothing about the
-schedule.
+schedule. While a charge waits after a failed turn, as for an account's limit to end, its wake counts as
+due at the end of that wait, and M is not told that its last turn did not run.
 
 ### Run now
 
