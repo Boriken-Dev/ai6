@@ -205,7 +205,7 @@ void main() {
       ('Stations', '/stations'),
       (
         'Missions',
-        '/missions?state=${Vocabularies.bundled.activeStates.join('%2C')}',
+        '/missions?${([...Vocabularies.bundled.activeStates]..sort()).map((state) => 'state=$state').join('&')}',
       ),
       ('Runs waiting', '/runs?state=blocked'),
     ]) {
@@ -217,7 +217,7 @@ void main() {
         );
         await tester.tap(tile.first);
         await tester.pumpAndSettle();
-        expect(locations(reported).last.$1.replaceAll(',', '%2C'), to);
+        expect(locations(reported).last.$1, to);
       });
     }
   });
