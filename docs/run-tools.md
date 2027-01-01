@@ -241,8 +241,9 @@ file tools, and a command can read it, as a command can read the harness's envir
 - **A refused call.** With no rule for it agy ends the turn there and still says `SUCCESS`, exit code
   0; a deny rule's or a hook's refusal goes back to the model. Either way it is a `denied` event and
   `permission-denied` on the Mission, as above.
-- **A limit** is a `limit` event, for now from words seen only against a stand-in model and in agy's
-  binary: `handler_settings` `limit_phrases` changes them. The stream gives no reset time.
+- **A limit** is a `limit` event. A turn that fails is one by its words, seen only against a stand-in
+  model and in agy's binary: `handler_settings` `limit_phrases` changes them. A turn that ends on agy's
+  own notice of a used-up allowance is one too, and the account rests for the wait the notice names.
 - **Model names** carry their effort (`gemini-3.8-flash-low`), and agy refuses a different `--effort`
   beside one, so such a name wins over the Agent's `effort`.
 - **Interrupting** ends the process, since a pipe carries no signal; the next message resumes the

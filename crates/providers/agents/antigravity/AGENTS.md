@@ -223,7 +223,7 @@ appears before agy answers `unknown tool`.
 | `init` | kind `init`, raw line in `data`. Its `conversation_id` is `run_id()`, `None` until then. agy writes it at start, before reading a message, at no cost |
 | `step_update`, `agent_response` | kind `text` at the step's end, its deltas joined, with `usage` when reported; dropped when both are empty |
 | `step_update`, `tool` | kind `tool` on a step's first update, `tools` holding `run_command` or, through `call_mcp_tool`, `mcp__<server>__<tool>` |
-| `result` with `status` `SUCCESS` | kind `completed`, text `response` |
+| `result` with `status` `SUCCESS` | kind `completed`, text `response`; kind `limit` when the turn's last message is agy's notice of a used-up allowance |
 | `result` otherwise, or with `finished_reason` | kind `limit` when `error` holds a limit phrase, else `failed` with `error` |
 | another `event` | passed through under its name, raw line in `data` |
 | not JSON, or JSON with no `event` | kind `output`; the last lines are kept for a failure |
@@ -258,7 +258,10 @@ model.`, `individual quota reached` and `MODEL_CAPACITY_EXHAUSTED`, and its chan
 individual quota is not retried. `limit_phrases` defaults to `RESOURCE_EXHAUSTED`, `Error 429`,
 `QUOTA_EXHAUSTED`, `exhausted your quota` and `individual quota reached`; `MODEL_CAPACITY_EXHAUSTED`,
 a server's capacity and not this account's quota, is left out. `limit` carries `resets_at` and `window`
-as `None`: the stream gives neither, and the windows the `/usage` panel shows are not in it. No turn event
+as `None`: the stream gives neither, and the windows the `/usage` panel shows are not in it.
+A used-up five-hour allowance ends the turn as `SUCCESS` with the notice as its last message (`5-hour
+third-party usage limit reached. … Resets in 4h48m41s.`), known by its form through
+`coqui_acp_harness::antigravity::limit_notice`, whatever `limit_phrases` says; `retry_after` is the wait it names. No turn event
 carries a bucket: the quota is read by `usage` (below).
 
 **Usage.** A response step's `DONE` update has `usage`, per model call: `input_tokens` without

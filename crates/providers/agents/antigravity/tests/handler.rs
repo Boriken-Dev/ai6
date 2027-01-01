@@ -683,6 +683,32 @@ fn a_429_with_no_details_is_a_limit_too() {
 }
 
 #[test]
+fn a_turn_that_ends_on_the_notice_of_a_used_up_allowance_is_a_limit() {
+    let notice = "5-hour third-party usage limit reached. Switch to Gemini models or wait for your \
+                  limit to reset. Resets in 4h48m41s.";
+    let ends = |said: &str| {
+        let (_root, wd) = checkout();
+        let step = json!({"event": "step_update", "step_update": {"step_type": "agent_response",
+            "state": "DONE", "text_delta": said}});
+        let end = json!({"event": "result", "result": {"conversation_id": CONV,
+            "status": "SUCCESS", "response": said}});
+        let fake = Fake::with(vec![turn(&format!("{step}\n{end}\n"))]);
+        let run = started(&fake, start_request(&wd, "field"), "");
+        events_until(&run, &["limit", "completed", "failed"])
+            .pop()
+            .unwrap()
+    };
+    let limited = ends(notice);
+    assert_eq!(limited.kind, "limit");
+    assert_eq!(
+        limited.limit.unwrap().retry_after,
+        Some(Duration::from_secs(4 * 3600 + 48 * 60 + 41))
+    );
+    let quoted = ends(&format!("agy told the user: {notice}"));
+    assert_eq!(quoted.kind, "completed");
+}
+
+#[test]
 fn the_words_for_a_limit_are_a_setting() {
     let (_root, wd) = checkout();
     let fake = Fake::with(vec![Turn {

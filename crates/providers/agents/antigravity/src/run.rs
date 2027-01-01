@@ -15,6 +15,7 @@ use ai6::{
     AgentEvent, AgentMessage, CLEARED_EVENT, COMPACT_FAILED_EVENT, COMPACTED_EVENT, DENIED_EVENT,
     LIMIT_EVENT, LimitHit, SessionChange, SessionCommand, Spend, UsageReport, infer_limit,
 };
+use coqui_acp_harness::antigravity::limit_notice;
 use serde::de::{IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -214,6 +215,8 @@ pub(crate) struct AntigravityRun {
     pending: Mutex<VecDeque<AgentEvent>>,
     /// The text so far of the response step being read.
     response: Mutex<String>,
+    /// The last message of the turn being read, which is where agy says an allowance is used up.
+    last_said: Mutex<String>,
     /// The step of the last tool reported, so that each call is reported once.
     last_tool_step: Mutex<Option<i64>>,
     /// The calls refused in this turn, by the name [`tool_name`] gives.
@@ -273,6 +276,7 @@ impl AntigravityRun {
             initialized: AtomicBool::new(false),
             pending: Mutex::new(VecDeque::new()),
             response: Mutex::new(String::new()),
+            last_said: Mutex::new(String::new()),
             last_tool_step: Mutex::new(None),
             denied: Mutex::new(Vec::new()),
             turn_running: AtomicBool::new(false),
@@ -653,6 +657,9 @@ impl AntigravityRun {
                 if text.trim().is_empty() && usage.is_none() {
                     return Ok(None);
                 }
+                if !text.trim().is_empty() {
+                    lock(&self.last_said)?.clone_from(&text);
+                }
                 let mut said = event("text", Some(text).filter(|text| !text.trim().is_empty()));
                 if let Some(call) = usage {
                     let mut spent = lock(&self.spent)?;
@@ -749,12 +756,14 @@ impl AntigravityRun {
     /// A turn's end. agy words a turn it could not do as a `result` with `status` `ERROR` and
     /// `error`, and exits with code 3; a soft-denied tool leaves `status` `SUCCESS`, exit code 0 and
     /// `denied_actions`, which a deny rule's refusal is not listed in, so the turn's own steps are
-    /// what the denial reports. `finished_reason` (from agy 1.4.11) marks a cut-off answer.
+    /// what the denial reports. `finished_reason` (from agy 1.4.11) marks a cut-off answer. A used-up
+    /// allowance ends the turn as `SUCCESS` too, with agy's notice as its last message.
     fn on_result(&self, result: &TurnResult, line: Vec<u8>) -> Result<AgentEvent, ProviderError> {
         self.check_conversation(result.conversation_id.text())?;
         self.turn_running.store(false, Ordering::Release);
         *lock(&self.last_tool_step)? = None;
         lock(&self.response)?.clear();
+        let last_said = std::mem::take(&mut *lock(&self.last_said)?);
         let status = result.status.text().unwrap_or_default();
         let reason = result.finished_reason.text();
         let error = result.error.text();
@@ -772,9 +781,18 @@ impl AntigravityRun {
             );
         }
         let mut closing = if status == "SUCCESS" && reason.is_none() {
-            let mut completed = event("completed", result.response.read.clone());
-            completed.data = Some(line);
-            completed
+            let response = result.response.read.clone();
+            let notice =
+                limit_notice(&last_said).or_else(|| response.as_deref().and_then(limit_notice));
+            let mut closing = if let Some(hit) = notice {
+                let mut limited = event(LIMIT_EVENT, hit.text.clone().or(response));
+                limited.limit = Some(hit);
+                limited
+            } else {
+                event("completed", response)
+            };
+            closing.data = Some(line);
+            closing
         } else {
             let text = error
                 .map(str::to_owned)
