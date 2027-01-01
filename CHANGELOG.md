@@ -246,6 +246,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **M's repair of a Station whose host it cannot reach ends with a Report.** The attempt stopped with no end in the audit log and
   nobody was told that the Station was still dark; an unread log no longer keeps M from the restart either.
+- **A charge keeps its conversation when its Station restarts.** On an account whose login AI6 holds, the Station removed the
+  charge's home at its first check-in, so Claude Code and Codex found no conversation to go on with and began a new one.
 - **A full five-hour Codex limit no longer takes the account out until the week's end.** Every limit of a refused account was
   read as used up, so charges and Runs waited for the weekly reset; now they wait only for the limit that is full.
 - **On Windows a host's own service restarts itself after it installed or rolled back a release.** The delayed restart was

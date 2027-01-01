@@ -1,6 +1,7 @@
 //! Claiming an account for a Run, handing it over and the homes it works in.
 
 use super::*;
+use crate::directorates::registry::ledgers::charge_run_key;
 
 /// Claims the account of a route with no pool for `holder`'s Run: it hands over nothing, and
 /// the claim fails when the route's limit stands, so a limit one Station saw holds on every one.
@@ -899,6 +900,7 @@ fn sweep_homes(state: &DaemonState, claimed: &[String]) {
         .map(|mission| path_component(mission.mission_id.as_str()))
         .collect();
     drop(book);
+    let mut charges = None;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if live.contains(&name)
@@ -906,6 +908,15 @@ fn sweep_homes(state: &DaemonState, claimed: &[String]) {
                 .iter()
                 .any(|mission| path_component(mission) == name)
             || !entry.path().join(HOME_MARKER).is_file()
+        {
+            continue;
+        }
+        // A charge goes on with its Run after a restart, when nothing in memory holds its home yet.
+        if name.starts_with(CHARGE_HOME)
+            && charges
+                .get_or_insert_with(|| charges_with_a_run(state))
+                .as_ref()
+                .is_none_or(|kept| kept.contains(&name))
         {
             continue;
         }
@@ -933,6 +944,22 @@ fn sweep_homes(state: &DaemonState, claimed: &[String]) {
             tracing::warn!(%error, "account home {name:?} not removed");
         }
     }
+}
+
+/// What the name of a charge's home begins with.
+const CHARGE_HOME: &str = "charge--";
+
+/// The homes of the charges this Station keeps that have a Run to go on with; `None` when the
+/// Registry does not say.
+fn charges_with_a_run(state: &DaemonState) -> Option<BTreeSet<String>> {
+    let charges = state.intake.charges().ok()?;
+    Some(
+        charges
+            .into_iter()
+            .filter(|charge| charge.station == state.station_id && charge.provider_id.is_some())
+            .map(|charge| path_component(&charge_run_key(&charge.scope)))
+            .collect(),
+    )
 }
 
 /// The Operations `operation` is subordinate to, nearest first.
@@ -2534,6 +2561,44 @@ secret = "codex-b"
         tend(&state);
         assert!(!Path::new(&home).exists());
         assert!(!Path::new(&home).parent().unwrap().exists());
+    }
+
+    /// The sweep after a restart knows no live session yet: the Registry says which charges go on.
+    #[tokio::test]
+    async fn the_home_of_a_charge_that_has_a_run_outlives_a_restart() {
+        use crate::directorates::registry::charges::ChargeUpdate;
+        use crate::directorates::registry::ledgers::charge_run_key;
+        let root = tempfile::tempdir().unwrap();
+        let (state, _other) = login_state(root.path(), &["own", "other"]);
+        let homes = state.station.credentials.accounts.homes().unwrap();
+        let home = |scope: &str| {
+            let home = homes.join(path_component(&charge_run_key(scope)));
+            fs::create_dir_all(&home).unwrap();
+            fs::write(home.join(HOME_MARKER), "").unwrap();
+            home
+        };
+        let (kept, over) = (home("m"), home("operation:over"));
+        let ttl = std::time::Duration::from_secs(60);
+        let m = state
+            .intake
+            .claim_charge("m", "0014", &state.station_id, ttl)
+            .unwrap();
+        let change = |update| {
+            state
+                .intake
+                .update_charge("m", &state.station_id, m.fence, None, update)
+                .unwrap()
+        };
+        change(ChargeUpdate::default().run("codex", "thread-1"));
+        tend(&state);
+        assert!(kept.exists());
+        assert!(!over.exists());
+
+        let mut forgotten = ChargeUpdate::default();
+        forgotten.run = Some(None);
+        change(forgotten);
+        tend(&state);
+        assert!(!kept.exists());
     }
 
     /// The Station's part of being told at once: no poll of this test's looks at the home.
