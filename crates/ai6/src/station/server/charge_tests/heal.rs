@@ -35,6 +35,8 @@ struct Node {
     revives: &'static [&'static str],
     /// A rollback that finds nothing to go back to.
     no_release_before: bool,
+    /// The host cannot be reached.
+    unreachable: bool,
     ran: Mutex<Vec<String>>,
     /// The arguments of each command, in order.
     asked: Mutex<Vec<Vec<String>>>,
@@ -46,6 +48,7 @@ impl Node {
             intake: state.intake.clone(),
             revives,
             no_release_before: false,
+            unreachable: false,
             ran: Mutex::default(),
             asked: Mutex::default(),
         })
@@ -58,6 +61,9 @@ impl Node {
 
 impl HostRun for Node {
     fn run(&self, _station: &str, spec: &RunSpec) -> Result<Output, String> {
+        if self.unreachable {
+            return Err("the node is not linked".to_owned());
+        }
         let verb = spec.argv[3].clone();
         self.ran.lock().unwrap().push(verb.clone());
         self.asked.lock().unwrap().push(spec.argv.clone());
@@ -315,6 +321,45 @@ async fn a_station_that_stays_dark_keeps_its_report_open_until_it_checks_in() {
         reports(&state)[0].state == ReportState::Closed
     })
     .await;
+    charges::close_all(&state).await;
+}
+
+/// A host M cannot reach ends the heal as any other: its end is audited and its Report filed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_that_is_not_reached_ends_the_heal_with_a_report() {
+    let _only = M_CHARGE.lock().await;
+    let (state, m_key, node, _root) = m_heals(
+        "g19",
+        |state| {
+            let mut node = Node::new(state, &[]);
+            Arc::get_mut(&mut node).unwrap().unreachable = true;
+            node
+        },
+        None,
+        heal,
+    )
+    .await;
+    headquarters_until(&state, "M heals it", || {
+        !answered(&m_key, "station_heal").is_empty()
+    })
+    .await;
+    let healed = data(&answered(&m_key, "station_heal")[0]);
+    assert_eq!(healed["result"], "dark", "{healed}");
+    assert!(
+        healed["why"]
+            .as_str()
+            .unwrap()
+            .contains("the node is not linked"),
+        "{healed}"
+    );
+    assert!(node.verbs().is_empty());
+    assert_eq!(audited(&state, "station.heal.begin").len(), 1);
+    let ended = audited(&state, "station.heal.end");
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert!(ended[0].contains("dark"), "{ended:?}");
+    let filed = reports(&state);
+    assert_eq!(filed.len(), 1);
+    assert_eq!(filed[0].state, ReportState::Open);
     charges::close_all(&state).await;
 }
 

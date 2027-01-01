@@ -194,7 +194,10 @@ impl AreaDesk {
             &format!("station={station} last_check_in={before}"),
         )?;
         let mut steps = Vec::new();
-        let result = self.heal_steps(station, reason, before, (wait, poll), &mut steps)?;
+        // A Registry that stops answering ends the heal too: its end is audited like any other.
+        let result = self
+            .heal_steps(station, reason, before, (wait, poll), &mut steps)
+            .unwrap_or_else(|why| Healing::Dark { why });
         let ending = match &result {
             Healing::Healthy => "healthy".to_owned(),
             Healing::Restarted => "restarted".to_owned(),
@@ -255,17 +258,20 @@ impl AreaDesk {
         }
     }
 
-    /// One step: asks `station`'s node for `ask`, noting what came of it in `steps`. `Err` is a step
-    /// the profile does not take now, which ends the heal.
+    /// One step: asks `station`'s node for `ask`, noting what came of it in `steps`. `Err` is why the
+    /// step was not done: the host is not reached, it failed there, or the profile does not take it.
     fn heal_step(
         &self,
         station: &str,
         ask: &Ask,
         reason: &str,
         steps: &mut Vec<String>,
-    ) -> Result<Result<HostReply, String>, String> {
-        let outcome = self.hosts_ask(station, ask, reason)?;
-        Ok(match outcome {
+    ) -> Result<HostReply, String> {
+        let outcome = self.hosts_ask(station, ask, reason).map_err(|why| {
+            steps.push(format!("{}: not done: {why}", ask.verb()));
+            format!("{} was not done: {why}", ask.verb())
+        })?;
+        match outcome {
             Outcome::Ran(reply) => {
                 steps.push(format!(
                     "{}: {}",
@@ -298,7 +304,7 @@ impl AreaDesk {
                 steps.push(format!("{}: refused: {reason}", ask.verb()));
                 Err(format!("{} is refused: {reason}", ask.verb()))
             }
-        })
+        }
     }
 
     fn hosts_ask(&self, station: &str, ask: &Ask, reason: &str) -> Result<Outcome, String> {
@@ -316,7 +322,7 @@ impl AreaDesk {
     ) -> Result<Healing, String> {
         let dark = |why: String| Ok(Healing::Dark { why });
         // Status: a Station running and checking in needs nothing.
-        let status = match self.heal_step(station, &Ask::Status, reason, steps)? {
+        let status = match self.heal_step(station, &Ask::Status, reason, steps) {
             Ok(reply) => reply,
             Err(why) => return dark(why),
         };
@@ -334,7 +340,7 @@ impl AreaDesk {
             &Ask::Logs(LogRead::last(charges.heal_log_lines)),
             reason,
             steps,
-        )? {
+        ) {
             Ok(reply) => {
                 if let Ok(NodeReport::Logs(logs)) =
                     serde_json::from_str::<NodeReport>(&reply.stdout)
@@ -353,7 +359,7 @@ impl AreaDesk {
             Err(why) => steps.push(format!("log not read ({why})")),
         }
         // Restart.
-        if let Err(why) = self.heal_step(station, &Ask::Restart, reason, steps)? {
+        if let Err(why) = self.heal_step(station, &Ask::Restart, reason, steps) {
             return dark(why);
         }
         if self.checks_in_after(station, before, pace)? {
@@ -365,11 +371,10 @@ impl AreaDesk {
             pace.0.as_secs()
         ));
         // Rollback to the release before.
-        let moved =
-            match self.heal_step(station, &Ask::Rollback { release: None }, reason, steps)? {
-                Ok(reply) => reply,
-                Err(why) => return dark(why),
-            };
+        let moved = match self.heal_step(station, &Ask::Rollback { release: None }, reason, steps) {
+            Ok(reply) => reply,
+            Err(why) => return dark(why),
+        };
         let moved: Option<MoveReport> = match serde_json::from_str::<NodeReport>(&moved.stdout) {
             Ok(NodeReport::Rollback(moved)) => Some(moved),
             _ => None,
