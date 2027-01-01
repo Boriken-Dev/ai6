@@ -2301,10 +2301,11 @@ pub struct StationFacts {
     pub resources: Option<Resources>,   // None from a Station that did not report them
     pub running: usize,                 // its published `running`; 0 when absent
     pub limits: ResourceLimits,         // its published `resource_limits`; default when absent
+    pub off: Option<String>,            // what says it is off, from `with_stops`; placement skips it while Some
     pub declined: Vec<String>,          // briefs it gave back and may not take yet
     pub charge_gap: Option<String>,     // why its own charge is missing or cannot start (check-in `charge_coverage`); placement skips it while Some
 }
-impl StationFacts { pub fn occupied(&self) -> usize; }  // max(load, running): what capacity is judged on
+impl StationFacts { pub fn with_stops(self, &[StationStop]) -> Self; pub fn occupied(&self) -> usize; }  // max(load, running): what capacity is judged on
 /// A host's or Theater's CPU and memory; an unreported value is None, never guessed.
 /// `Eq` holds because every value is finite (JSON has no NaN; the samplers drop them).
 #[non_exhaustive]
@@ -2467,7 +2468,7 @@ pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcom
                              //   the queue keeps it. cancel_requests() -> io::Result<BTreeMap<key, at>>: claimed ones.
                              //   File: cancels/KEY.json; SQL: ai6_rec_briefs.cancel_requested_at
 pub trait StationStore;      // check-ins, Station settings, Headquarters election (store.rs)
-pub trait StationStopStore;  // Stations stopped on purpose (stops.rs)
+pub trait StationStopStore;  // Stations that are off (stops.rs)
 pub trait LoginReachStore;   // the logins every certified Station may hold: logins_of_every_station() -> BTreeSet<AccountRef>, let_every_station_hold(account, every) -> bool (login_reach.rs)
 pub trait MissionWaitStore;  // why a Mission waits, and until when (mission_waits.rs)
 pub trait AccessTokenStore;  // Universal Exports access tokens (store.rs)
@@ -3340,11 +3341,12 @@ scheduler does not yet use election for distributed placement.
 ```rust
 pub fn check_in(&self, station: &str, check_in: ai6::wire::CheckIn) -> io::Result<()>
 pub fn stations(&self, within: Duration) -> io::Result<Vec<StationRecord>>
-// stops.rs: StationStop { station, until, reason, by, at } (Unix seconds of the Registry's clock); one mark per Station
-stop_station(station: &str, length: Duration, reason: &str, by: &str) -> io::Result<StationStop>  // replaces its mark; InvalidInput past [registry.limits.stations] stop_longest
-resume_station(station: &str) -> io::Result<Option<StationStop>>    // ends it; the mark when one was in force
+// stops.rs: StationStop { station, until: Option<f64>, reason, by, at } (Unix seconds of the Registry's clock; None: until it is turned on); one per Station
+// audit_target(station, length: Option<Duration>, reason) -> String: what the audit of turning one off names
+stop_station(station: &str, length: Option<Duration>, reason: &str, by: &str) -> io::Result<StationStop>  // off; replaces what was said before; InvalidInput for a length of nothing
+resume_station(station: &str) -> io::Result<Option<StationStop>>    // on; what ended, when it was off
 station_stop(station: &str) -> io::Result<Option<StationStop>>      // in force now
-station_stops() -> io::Result<Vec<StationStop>>                     // every one in force; a check-in after silence ends a mark
+station_stops() -> io::Result<Vec<StationStop>>                     // every one in force; a check-in after silence ends one with a time
 // mission_waits.rs: MissionWait { mission_id, kind, station, round, reason, failures, until, at }; MissionWaitKind { Placement, Start };
 //   MissionWait::new(mission_id, kind, station, round, reason).tried(failures, until: impl Into<Option<f64>>), no `until` for a start only a person's act changes. One per Mission and kind; `round` is its brief's
 //   `created`, so a wait of an earlier window of a standing Mission is told apart; `at` is stamped by the Registry; it goes with its Mission.

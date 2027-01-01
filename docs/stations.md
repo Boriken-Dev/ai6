@@ -88,6 +88,7 @@ combinations that pass these checks:
 | Operation `stations` | the Operation lists Stations and this one is not among them |
 | Mission `stations` | the brief narrows to Stations and this one is not among them. A Mission can only narrow the Operation's list, never widen it |
 | Role | the Station has no `execution` role |
+| On | somebody [turned it off](chief-of-station.md#turning-a-station-off-and-on), whether it checks in or not |
 | Health | its last check-in is older than `[registry.limits.stations] gone_dark_after`, 180 seconds by default (gone dark) |
 | Capacity | its capacity is 0, or it already holds that many Missions: its leases or the Runs it reported running, whichever is more |
 | Resources | it reported less free memory than `min_free_memory_mb` (default 512) or a CPU busier than `max_cpu_percent` (default 95). The same limits rule out a Theater by its own sample. A figure that was not reported never rules anything out |
@@ -463,7 +464,7 @@ and the Station logs that.
 - <a id="what-an-operation-asks-of-a-station"></a>[What an Operation asks of a Station](chief-of-station.md#what-an-operation-asks-of-a-station)
 - <a id="the-station-charge-acts-on-its-host-and-its-theaters"></a>[The Station charge acts on its host and its Theaters](chief-of-station.md#the-station-charge-acts-on-its-host-and-its-theaters)
 - <a id="healing"></a>[Healing](chief-of-station.md#healing)
-- <a id="a-station-stopped-on-purpose"></a>[A Station stopped on purpose](chief-of-station.md#a-station-stopped-on-purpose)
+- <a id="turning-a-station-off-and-on"></a>[Turning a Station off and on](chief-of-station.md#turning-a-station-off-and-on)
 - <a id="safe-house-hygiene-fixed-limits"></a>[Safe-house hygiene: fixed limits](chief-of-station.md#safe-house-hygiene-fixed-limits)
 - <a id="station-identity"></a>[Station identity](identity.md#station-identity)
 - <a id="pairing-stations"></a>[Pairing Stations](identity.md#pairing-stations)

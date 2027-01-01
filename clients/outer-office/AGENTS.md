@@ -328,7 +328,8 @@ Run now on a standing Sleeper with a Run in flight asks before superseding it. A
 A person's page (`PersonHub`, `lib/access/person_hub.dart`) is titled by their name and asks
 `GET /v1/user/principals/{subject}` who they are; its Overview is a row (`OoFact`, `lib/widgets/oo_fact.dart`) for each
 field that came, the ID and the groups among them. The app never says that an address is withheld: it has not been told.
-`lib/stations/station_sources.dart` shows a Station's `source_polls` on its card.
+`lib/stations/station_sources.dart` shows a Station's `source_polls` on its card. `lib/stations/station_switch.dart` is the
+switch on a Station's Overview: off asks for a reason and a time, and it is live for a person with `station.configure`.
 
 `lib/keys/keys_section.dart` is the Keys section of the account page (`lib/access/person_hub.dart`, `#/profile`): the signed-in
 person's API keys through `/v1/user/keys` (`?all=true` for an administrator with `account.manage`).

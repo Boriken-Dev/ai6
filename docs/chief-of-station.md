@@ -301,72 +301,72 @@ profile takes it, and one that holds a verb files a single request. Each act on 
 `station.host.act`, between `station.add.begin` and `station.add.end`, and no record holds a secret. An added Station
 is a Report of M's scope, kind `station-added`, with the steps. A harness on the new host still needs its own login.
 
-## A Station stopped on purpose
+## Turning a Station off and on
 
-A planned stop (a deploy, a disk swap) looks to the rest of AI6 like a failure: the Station stops
-checking in, goes dark after `[registry.limits.stations] gone_dark_after`, and M files a critical
-Report and tries to heal it. A person or a deploy can say instead that the Station is **stopped on
-purpose** until a time, for a reason, and until then nobody is woken for its silence.
+A Station is **on** unless somebody turned it **off**. One that is on is meant to be there: when it stops checking in
+it is down, M is told of it however long ago it was last heard from, files a critical Report and tries to heal it. One
+that is off is meant to be away (a deploy, a disk swap, a machine put aside): it takes no new Mission, and nobody is woken
+for its silence.
 
 ```bash
-ai6ctl stations stopping station-a --for 15m --reason "deploy 20261224a"
-ai6ctl stations stopping station-a station-b --reason "disk swap"     # the usual time
-ai6ctl stations stopping --all --for 30m --reason "network work"  # every Station that checks in now
-ai6ctl stations resuming station-a                                  # no longer stopped on purpose
+ai6ctl stations off station-a --reason "a new disk"                   # until somebody turns it on
+ai6ctl stations off station-a --for 15m --reason "deploy 20261224a"   # on again by itself
+ai6ctl stations off --all --for 30m --reason "network work"           # every Station that checks in now
+ai6ctl stations on station-a
 ```
 
-`PUT /v1/user/stations/{id}/stopped` with `{"seconds": 900, "reason": "..."}` sets the mark and
-`DELETE` on the same address ends it; `ai6ctl` makes one call for each Station and exits with a
-failure if any was refused. `--all` leaves out a Station that is silent already, and says so: that
-silence is not the planned one, so it is marked only by name. The mark does not stop anything: it only
-says the silence is expected.
+In Outer Office the switch at the top of a Station's page does the same: turning it off asks for the reason and for how
+long. A person without the permission sees how it stands and cannot change it.
 
-- **Who may.** `station.configure` on the Station, the permission that already governs its
-  configuration; an Agent, M's charge or Moneypenny included, holds it only if a rule grants it. Each
-  call is audited first (`station.stop` with the time and the reason, `station.stop.clear`).
-- **How long.** One mark for each Station; a later one replaces it. Without a time the mark lasts
-  `[registry.limits.stations] stop_usual` (15 minutes); a time past `stop_longest` (2 hours) is refused
-  with `422`, naming that limit, because the mark hides a Station's silence and so cannot be
-  open-ended. `stop_text_bytes` bounds the reason (512 bytes). The Registry's clock decides every
-  time: the mark's end, when it was set and whether it is in force.
-- **When it ends.** At its time; when a person or a deploy ends it; or when the Station checks in
-  again *after having been silent*, that is when its previous check-in was older than `gone_dark_after`
-  (or it had none). A Station's last check-ins just after the call do not end it.
+`PUT /v1/user/stations/{id}/stopped` with `{"reason": "...", "seconds": 900}` turns a Station off (without `seconds`,
+until it is turned on) and `DELETE` on the same address turns it on; `ai6ctl` makes one call for each Station and exits
+with a failure if any was refused. `--all` leaves out a Station that is silent already, and says so: that silence is not
+the planned one, so it is turned off only by name.
+
+On a host with the Registry's configuration, `ai6 registry station-off STATION... --reason TEXT [--for 15m] [--by NAME]`
+and `ai6 registry station-on STATION...` do the same with no gateway and no key, so a deploy can say it while the gateway
+is down. They leave a database whose schema is another build's as it is, and say so: use that build's `ai6`.
+
+Turning a Station off stops nothing: its process and its Runs go on. It only says what the Station is meant to be.
+
+- **Who may.** `station.configure` on the Station, the permission that already governs its configuration; an Agent, M's
+  charge or Moneypenny included, holds it only if a rule grants it. Who can run `ai6` with the Registry's configuration on
+  a host may use the host's command. Each is audited first (`station.stop` with the time and the reason,
+  `station.stop.clear`).
+- **How long.** Without a time, until it is turned on, whatever the Station does meanwhile: it may restart and check in. With
+  a time, until then, or until the Station checks in again *after having been silent* (its check-in before was older than
+  `[registry.limits.stations] gone_dark_after`, or it had none), so a deploy's Station is on as soon as it is back. Turning
+  off one that is off replaces the time and the reason. `stop_text_bytes` bounds the reason (512 bytes). The Registry's
+  clock decides every time.
 - **Where it shows.** On the Stations board and wherever a Station is shown: `ai6ctl stations` prints
-  `stopped on purpose until <time>, by <who>: <reason>` under the Station's row, and Outer Office's
-  Stations page says the same instead of "No check-in for N s", and its Overview row says "stopped on purpose" instead of "dark". The mark is
-  visible to everyone who sees the Station, whatever else they may read.
-- **What stays quiet.** Only the Station's silence. While the mark is in force it is not reported dark to
-  M, so M files no Report and `station_heal` refuses it naming the mark; a charge whose lease lapsed or
-  whose wake was missed since the Station's last check-in is not reported; the Headquarters files no
-  Report for a verifying Mission on it; and the Mission leases that lapsed since its last check-in are
-  not recovered (below). Anything else is reported as always, marked or not: a charge whose turns
-  fail, a lease that lapsed although the Station checks in, a health signal. A Report that was open
-  when the mark was set stays open, and one that was opened for the Station in the seconds before it
-  was set is closed by its return, as before.
-- **A fault in the same minutes.** A Station that never comes back is reported dark to M in the first
-  round after the mark ends, with its last check-in: at the latest `stop_longest` after the call. Keep
-  `[head_of_station] dark_window` (a day) above that, since M is told only of Stations heard from within it.
-  A Station that is back before it counted as silent keeps the mark until its time, so end it with
-  `resuming` when the work is done: a deploy does that as its last step.
-- **A Run that was active.** The Station is not there to renew its leases, so each lapses at its time
+  `off since <time>, by <who>: <reason>` (or `off until <time>, …`) under the Station's row, and Outer Office shows it as
+  Off with the same sentence. Everyone who sees the Station sees it, whatever else they may read.
+- **New work.** None is placed on it, also while it still checks in, and a Mission that waits for it says so. The Runs it has
+  go on.
+- **What stays quiet.** Only the Station's silence. While it is off it is not reported dark to M, so M files no Report and
+  `station_heal` refuses it, saying that it is off; a charge whose lease lapsed or whose wake was missed since the Station's
+  last check-in is not reported; the Headquarters files no Report for a verifying Mission on it; and the Mission leases that
+  lapsed since its last check-in are not recovered (below). Anything else is reported as always: a charge whose turns fail,
+  a lease that lapsed although the Station checks in, a health signal. A Report that was open when it was turned off stays
+  open, and one that was opened in the seconds before is closed by its return, as before.
+- **On and still silent.** It is down: M is told in the next round, again if M was told before it was turned off. That holds
+  for one whose time has passed as well.
+- **A Run that was active.** A Station that is away does not renew its leases, so each lapses at its time
   and stays the Station's own. For `[registry.limits.stations] stop_keeps_work` after that (15 minutes,
-  `none` for as long as the mark lasts) the Headquarters does not requeue or fail the Mission, does not
+  `none` for as long as it is off) the Headquarters does not requeue or fail the Mission, does not
   hand its Run to another Station and does not mark the Run lost; the Run's record stays as the Station
   left it. **Past that time, a Mission another Station could take goes to it** as when a Station is
   lost: its Run is handed over where another Station reaches its Theater, or the Mission starts again as
   a new run from its last checkpoint. A Mission no other Station could take, or whose Operation files a
-  lost Run as failed (`on_lost = "fail"`), waits until the mark ends. A Station that is back renews
+  lost Run as failed (`on_lost = "fail"`), waits until the Station is on. A Station that is back renews
   the leases it still holds before its first check-in and goes on as after any restart (re-attaching a
   Run whose runner or wrapper survived, giving up a claim with no live Run behind it); of a Run that
-  went to another Station it is fenced out, and its harness is detached and kept, never cancelled. When
-  the mark ends by time and the Station is still silent, the next Headquarters round recovers the
-  lapsed leases as it would have without a mark. Placement is unchanged: a Station silent for more
-  than `gone_dark_after` takes no new Mission, marked or not.
+  went to another Station it is fenced out, and its harness is detached and kept, never cancelled. When the
+  Station is on and still silent, the next Headquarters round recovers the lapsed leases as for any silent Station.
 
-The mark is a row of `ai6_rec_station_stops` in the SQL Registry (its own record schema,
-`ai6_records_stops`; no schema version change, since no row moves: a database of an earlier build gets
-the empty table when a Station or gateway opens it) and a file in `stops/` in a file Registry.
+What is off is a row of `ai6_rec_station_stops` in the SQL Registry (its own record schema, `ai6_records_stops`; no schema
+version change, since no row moves: a database of an earlier build gets the empty table when a Station or gateway opens it)
+and a file in `stops/` in a file Registry.
 
 ## Safe-house hygiene: fixed limits
 

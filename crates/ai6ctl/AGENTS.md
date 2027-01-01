@@ -52,9 +52,9 @@ the policy asks for after it comes from `UNEX_CODE` or standard input, as for `l
   CPU_PERCENT\tCPUS\tLOAD_1M\tMEM_FREE_MB\tMEM_TOTAL_MB\tSAMPLED_UNIX` (one line, no
   spaces); a figure the Station did not report prints `unknown`. Under a Station, a line for each Source it
   polls: `  source OPERATION/NAME: STATE[ at STEP[: ERROR]]; began …, finished …, succeeded …`, `never` for none.
-- `ai6ctl stations stopping ID... --reason TEXT [--for 15m]` marks Stations stopped on purpose (`PUT
-  /v1/user/stations/ID/stopped`; `--all`: each that checks in now) and `ai6ctl stations resuming ID...` (`--all`:
-  each marked) ends the mark. One call per Station; exits 1 when any was refused. `ai6ctl stations` prints the mark.
+- `ai6ctl stations off ID... --reason TEXT [--for 15m]` turns Stations off (`PUT /v1/user/stations/ID/stopped`; without
+  `--for` until they are turned on; `--all`: each that checks in now) and `ai6ctl stations on ID...` (`--all`: each that is
+  off) turns them on. One call per Station; exits 1 when any was refused. `ai6ctl stations` prints what is off.
 - `ai6ctl stations forget ID` forgets a Station that has gone dark (`DELETE /v1/user/stations/ID`;
   needs `station.configure` on it; `409` while it checks in, `404` when unknown): its charge record
   may be removed afterwards, since every known Station must have a charge.
