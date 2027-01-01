@@ -775,7 +775,7 @@ A charge looks before it acts, with two tools that M's charge has for any Statio
   `ai6 config check` on its host. `station_report` and `board` have the Missions, disk and Theaters.
 - `station_logs { station, unit, since, lines, contains }` reads the newest lines of the Station's service, or of its node's
   with `unit = "node"`: at most `lines` (100), written in the last `since` seconds, holding `contains`. It reads the journal of
-  the service, or the Station's log file on Windows; another Station's through its node, so also when that Station is dark. A
+  the service, or its log file on Windows; another Station's through its node, so also when that Station is dark. A
   text is looked for in the newest `[node] log_search` lines, and the answer keeps the newest lines that fit half of
   `[node] host_output`; `truncated` says that either bound ended it. An account that may not read the service's journal is
   answered with what the service manager says about it.

@@ -371,7 +371,7 @@ prints `{"ok": false, "error": {"kind": …}}` with `kind` `unsupported` (naming
 | Verb | What it does |
 | --- | --- |
 | `status` | Whether the Station's unit runs, its newest check-in within `[node] health_wait`, the release `current` and `node` name, the installed releases |
-| `logs [--lines N] [--unit station\|node] [--since SECONDS] [--contains TEXT]` | The newest lines of the Station's log or its node's (`journalctl -u <unit>`; on Windows the Station's `station.log` only): those of the last `SECONDS` that hold `TEXT`, looked for in the newest `[node] log_search` lines |
+| `logs [--lines N] [--unit station\|node] [--since SECONDS] [--contains TEXT]` | The newest lines of the Station's log or its node's (`journalctl -u <unit>`; on Windows `station.log` and `node.log` in `%LOCALAPPDATA%\AI6\logs`): those of the last `SECONDS` that hold `TEXT`, looked for in the newest `[node] log_search` lines |
 | `config-check` | The current release's `ai6 config check`, of the bootstrap file this command was given |
 | `restart` | Restarts `[node] station_unit` |
 | `manifest --manifest FILE` | Reads a manifest and prints the release, its SHA-256 and every file with its own: what an approver is shown; changes nothing |

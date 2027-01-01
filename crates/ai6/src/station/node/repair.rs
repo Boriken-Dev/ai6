@@ -1709,6 +1709,14 @@ fn later(system: &Path, schtasks: &str, unit: &str, seconds: u64) -> std::proces
     command
 }
 
+/// The file that holds the log `read` asks for, under the local application data folder `base`:
+/// `station.log` or `node.log`.
+#[cfg(windows)]
+fn log_file(base: &Path, read: &LogRead) -> PathBuf {
+    let part = read.unit.unwrap_or_default().name();
+    base.join("AI6").join("logs").join(format!("{part}.log"))
+}
+
 #[cfg(windows)]
 impl ServiceControl for SystemService {
     fn restart(&self, unit: &str) -> Result<(), String> {
@@ -1752,16 +1760,8 @@ impl ServiceControl for SystemService {
     }
 
     fn logs(&self, unit: &str, read: &LogRead) -> Result<LogText, String> {
-        if read.unit == Some(crate::wire::station_host::LogUnit::Node) {
-            return Err(format!(
-                "{unit}: a node's task keeps no log file on Windows; only the Station's is read"
-            ));
-        }
         let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
-        let file = PathBuf::from(base)
-            .join("AI6")
-            .join("logs")
-            .join("station.log");
+        let file = log_file(Path::new(&base), read);
         let bytes =
             fs::read(&file).map_err(|error| format!("{unit}: {}: {error}", file.display()))?;
         let text = String::from_utf8_lossy(&bytes);
@@ -1868,5 +1868,21 @@ mod windows_tests {
         let calls = fs::read_to_string(dir.path().join("calls")).unwrap();
         let calls: Vec<&str> = calls.lines().map(str::trim).collect();
         assert_eq!(calls, ["/End /TN \"AI6 Node\"", "/Run /TN \"AI6 Node\""]);
+    }
+
+    #[test]
+    fn the_station_and_its_node_each_have_a_log_file() {
+        use crate::wire::station_host::LogUnit;
+        let named = |unit| {
+            let read = LogRead {
+                unit,
+                ..LogRead::default()
+            };
+            log_file(Path::new("base"), &read)
+        };
+        let logs = Path::new("base").join("AI6").join("logs");
+        assert_eq!(named(None), logs.join("station.log"));
+        assert_eq!(named(Some(LogUnit::Station)), logs.join("station.log"));
+        assert_eq!(named(Some(LogUnit::Node)), logs.join("node.log"));
     }
 }
