@@ -86,7 +86,9 @@ mod tests {
 
     fn program_in(dir: &Path) -> String {
         std::fs::create_dir_all(dir).unwrap();
-        let file = dir.join(format!("ai6-harness{}", std::env::consts::EXE_SUFFIX));
+        // `PATHEXT` is in capitals, and a program is named by the ending it was found by.
+        let ending = std::env::consts::EXE_SUFFIX.to_uppercase();
+        let file = dir.join(format!("ai6-harness{ending}"));
         std::fs::write(&file, "").unwrap();
         file.to_string_lossy().into_owned()
     }

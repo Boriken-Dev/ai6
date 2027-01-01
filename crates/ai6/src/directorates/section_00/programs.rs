@@ -494,7 +494,9 @@ mod tests {
     /// An empty file that counts as the program `name` in `dir`, which is made.
     fn program_in(dir: &Path, name: &str) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
-        let file = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        // `PATHEXT` is in capitals, and a program is named by the ending it was found by.
+        let ending = std::env::consts::EXE_SUFFIX.to_uppercase();
+        let file = dir.join(format!("{name}{ending}"));
         std::fs::write(&file, "").unwrap();
         file
     }
