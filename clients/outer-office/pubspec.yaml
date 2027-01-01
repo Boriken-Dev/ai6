@@ -21,11 +21,11 @@ dependencies:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 597ae18791c91ad63dcc66af6f28e23f24bc3e3f
+      ref: c7c7ff9f1b0b4ed63371b8cf1a8b45106c5b9421
   caney_forms:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 597ae18791c91ad63dcc66af6f28e23f24bc3e3f
+      ref: c7c7ff9f1b0b4ed63371b8cf1a8b45106c5b9421
       path: packages/caney_forms
   # The chat's model and widgets, shared with the other agent apps; all three from one coqui-acp
   # commit, since the two packages name coqui_acp by path.
@@ -97,11 +97,11 @@ dependency_overrides:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 597ae18791c91ad63dcc66af6f28e23f24bc3e3f
+      ref: c7c7ff9f1b0b4ed63371b8cf1a8b45106c5b9421
   caney_core:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 597ae18791c91ad63dcc66af6f28e23f24bc3e3f
+      ref: c7c7ff9f1b0b4ed63371b8cf1a8b45106c5b9421
       path: packages/caney_core
   guatiao:
     git:

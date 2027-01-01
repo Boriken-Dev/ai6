@@ -5,7 +5,6 @@ import '../theme/oo_code.dart';
 
 import 'package:caney/shell.dart' show SegmentOption, SegmentedChoice;
 
-import '../widgets/in_one_piece.dart';
 import 'record_text.dart';
 
 /// What a save would change in the record, key by key against the record as stored, or the
@@ -49,18 +48,16 @@ class _ChangesPanelState extends State<ChangesPanel> {
         children: [
           Align(
             alignment: Alignment.centerLeft,
-            child: InOnePiece(
-              child: SegmentedChoice<bool>(
-                key: const Key('record-changes-view'),
-                label: 'Show the review as',
-                compact: true,
-                options: const [
-                  SegmentOption(value: false, label: 'Changes'),
-                  SegmentOption(value: true, label: 'As configuration'),
-                ],
-                selected: _raw,
-                onChanged: (raw) => setState(() => _raw = raw),
-              ),
+            child: SegmentedChoice<bool>(
+              key: const Key('record-changes-view'),
+              label: 'Show the review as',
+              compact: true,
+              options: const [
+                SegmentOption(value: false, label: 'Changes'),
+                SegmentOption(value: true, label: 'As configuration'),
+              ],
+              selected: _raw,
+              onChanged: (raw) => setState(() => _raw = raw),
             ),
           ),
           const SizedBox(height: 8),

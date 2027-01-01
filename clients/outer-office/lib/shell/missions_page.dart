@@ -8,7 +8,6 @@ import '../routes/oo_filters.dart';
 import '../routes/oo_route.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
-import '../widgets/in_one_piece.dart';
 import 'mission_detail.dart';
 import 'missions_board.dart';
 import 'missions_search.dart';
@@ -427,18 +426,16 @@ class _MissionsPageState extends State<MissionsPage> {
                   alignment: Alignment.centerLeft,
                   child: ValueListenableBuilder<bool>(
                     valueListenable: OoTablePreferences.missionsAsTable,
-                    builder: (context, asTable, _) => InOnePiece(
-                      child: SegmentedChoice<bool>(
-                        key: const ValueKey('missions-view'),
-                        label: 'Show Missions as',
-                        options: const [
-                          SegmentOption(value: false, label: 'Cards'),
-                          SegmentOption(value: true, label: 'Table'),
-                        ],
-                        selected: asTable,
-                        onChanged: (table) => unawaited(
-                          OoTablePreferences.chooseMissionsView(table: table),
-                        ),
+                    builder: (context, asTable, _) => SegmentedChoice<bool>(
+                      key: const ValueKey('missions-view'),
+                      label: 'Show Missions as',
+                      options: const [
+                        SegmentOption(value: false, label: 'Cards'),
+                        SegmentOption(value: true, label: 'Table'),
+                      ],
+                      selected: asTable,
+                      onChanged: (table) => unawaited(
+                        OoTablePreferences.chooseMissionsView(table: table),
                       ),
                     ),
                   ),

@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../routes/oo_filters.dart';
-import '../widgets/in_one_piece.dart';
 import 'attention_summary.dart';
 import 'missions_board.dart' show openRunWindow;
 import 'operation_names.dart';
@@ -362,19 +361,17 @@ class _RunsPageState extends State<RunsPage> {
     valueListenable: OoTablePreferences.runsAsTable,
     builder: (context, asTable, _) => ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 300),
-      child: InOnePiece(
-        child: SegmentedChoice<bool>(
-          key: const ValueKey('runs-view'),
-          label: 'Show Runs as',
-          compact: true,
-          options: const [
-            SegmentOption(value: false, label: 'Groups'),
-            SegmentOption(value: true, label: 'Table'),
-          ],
-          selected: asTable,
-          onChanged: (table) =>
-              unawaited(OoTablePreferences.chooseRunsView(table: table)),
-        ),
+      child: SegmentedChoice<bool>(
+        key: const ValueKey('runs-view'),
+        label: 'Show Runs as',
+        compact: true,
+        options: const [
+          SegmentOption(value: false, label: 'Groups'),
+          SegmentOption(value: true, label: 'Table'),
+        ],
+        selected: asTable,
+        onChanged: (table) =>
+            unawaited(OoTablePreferences.chooseRunsView(table: table)),
       ),
     ),
   );

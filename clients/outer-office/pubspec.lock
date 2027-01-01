@@ -54,8 +54,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "597ae18791c91ad63dcc66af6f28e23f24bc3e3f"
-      resolved-ref: "597ae18791c91ad63dcc66af6f28e23f24bc3e3f"
+      ref: c7c7ff9f1b0b4ed63371b8cf1a8b45106c5b9421
+      resolved-ref: c7c7ff9f1b0b4ed63371b8cf1a8b45106c5b9421
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -63,8 +63,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "packages/caney_core"
-      ref: "597ae18791c91ad63dcc66af6f28e23f24bc3e3f"
-      resolved-ref: "597ae18791c91ad63dcc66af6f28e23f24bc3e3f"
+      ref: c7c7ff9f1b0b4ed63371b8cf1a8b45106c5b9421
+      resolved-ref: c7c7ff9f1b0b4ed63371b8cf1a8b45106c5b9421
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -72,8 +72,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/caney_forms"
-      ref: "597ae18791c91ad63dcc66af6f28e23f24bc3e3f"
-      resolved-ref: "597ae18791c91ad63dcc66af6f28e23f24bc3e3f"
+      ref: c7c7ff9f1b0b4ed63371b8cf1a8b45106c5b9421
+      resolved-ref: c7c7ff9f1b0b4ed63371b8cf1a8b45106c5b9421
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"

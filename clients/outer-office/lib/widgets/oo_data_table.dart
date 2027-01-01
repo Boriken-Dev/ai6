@@ -11,7 +11,6 @@ import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoBreakpoints;
 import '../theme/oo_tokens.dart';
 import '../theme/oo_theme.dart' show OoOverPage;
-import 'in_one_piece.dart';
 import 'in_terminal.dart';
 import 'oo_list_bar.dart';
 import 'oo_phone.dart';
@@ -695,18 +694,16 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
   /// How tall the rows are; where the bar has no room for it, the Columns menu holds it.
   Widget _density() => ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 400),
-    child: InOnePiece(
-      child: SegmentedChoice<OoDensity>(
-        key: const ValueKey('density'),
-        label: 'Row density',
-        compact: true,
-        options: const [
-          SegmentOption(value: OoDensity.compact, label: 'Compact'),
-          SegmentOption(value: OoDensity.comfortable, label: 'Comfortable'),
-        ],
-        selected: OoTablePreferences.density.value,
-        onChanged: (chosen) => unawaited(OoTablePreferences.choose(chosen)),
-      ),
+    child: SegmentedChoice<OoDensity>(
+      key: const ValueKey('density'),
+      label: 'Row density',
+      compact: true,
+      options: const [
+        SegmentOption(value: OoDensity.compact, label: 'Compact'),
+        SegmentOption(value: OoDensity.comfortable, label: 'Comfortable'),
+      ],
+      selected: OoTablePreferences.density.value,
+      onChanged: (chosen) => unawaited(OoTablePreferences.choose(chosen)),
     ),
   );
 
