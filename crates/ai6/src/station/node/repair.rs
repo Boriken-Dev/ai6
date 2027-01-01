@@ -1685,6 +1685,30 @@ impl SystemService {
     }
 }
 
+/// The command that ends and runs the task `unit` after `seconds`, `schtasks` being the quoted program.
+///
+/// `cmd` does not read the `\"` that [`Command::arg`](std::process::Command::arg) writes, so the line
+/// is passed as it stands. The wait is `ping`: `timeout` needs a console to read from, and another
+/// program of that name may come first in `PATH`.
+#[cfg(windows)]
+fn later(system: &Path, schtasks: &str, unit: &str, seconds: u64) -> std::process::Command {
+    use std::os::windows::process::CommandExt as _;
+    use std::process::Stdio;
+    let ping = system.join("ping.exe");
+    let mut command = std::process::Command::new(system.join("cmd.exe"));
+    command
+        .raw_arg(format!(
+            "/D /S /C \"\"{}\" -n {} 127.0.0.1 & {schtasks} /End /TN \"{unit}\" & {schtasks} /Run /TN \"{unit}\"\"",
+            ping.display(),
+            seconds.saturating_add(1),
+        ))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(crate::station::runner::BACKGROUND);
+    command
+}
+
 #[cfg(windows)]
 impl ServiceControl for SystemService {
     fn restart(&self, unit: &str) -> Result<(), String> {
@@ -1706,11 +1730,12 @@ impl ServiceControl for SystemService {
     }
 
     fn restart_after_answer(&self, unit: &str) -> Result<(), String> {
-        use std::os::windows::process::CommandExt as _;
+        let system = std::env::var_os("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
+            .join("System32");
         let seconds = self.answer_grace.as_secs().max(1);
-        std::process::Command::new("cmd")
-            .args(["/C", &format!("timeout /T {seconds} /NOBREAK >NUL & schtasks /End /TN \"{unit}\" & schtasks /Run /TN \"{unit}\"")])
-            .creation_flags(crate::station::runner::BACKGROUND)
+        let schtasks = format!("\"{}\"", system.join("schtasks.exe").display());
+        later(&system, &schtasks, unit, seconds)
             .spawn()
             .map(drop)
             .map_err(|error| format!("the restart could not be started: {error}"))
@@ -1826,3 +1851,22 @@ impl CheckIns for RegistryCheckIns {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn a_task_whose_name_has_a_space_is_ended_and_run_after_the_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("fake tasks.cmd");
+        fs::write(&fake, "@echo %*>>\"%~dp0calls\"\r\n").unwrap();
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let schtasks = format!("call \"{}\"", fake.display());
+        let done = later(&system, &schtasks, "AI6 Node", 1).status().unwrap();
+        assert!(done.success(), "{done}");
+        let calls = fs::read_to_string(dir.path().join("calls")).unwrap();
+        let calls: Vec<&str> = calls.lines().map(str::trim).collect();
+        assert_eq!(calls, ["/End /TN \"AI6 Node\"", "/Run /TN \"AI6 Node\""]);
+    }
+}
