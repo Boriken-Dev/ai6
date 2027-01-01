@@ -471,7 +471,7 @@ mod tests {
         let zero = polled(r#"{"page_size": 0}"#).unwrap_err();
         assert!(
             zero.starts_with("provider \"forge\": setting \"page_size\": ")
-                && zero.contains("between 1 and"),
+                && zero.contains("at least 1"),
             "{zero}"
         );
         let typed = polled(r#"{"repo": 4417}"#).unwrap_err();
