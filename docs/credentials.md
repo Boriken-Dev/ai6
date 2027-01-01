@@ -599,6 +599,10 @@ base_url = "https://gateway.example"
 api_key = { secret = "gateway-key" }   # a credential names a secret, never holds the key
 ```
 
+Saving an Agent, a pool, a charge or an Operation says when it leaves an Agent no account it may use: the Agent, the work it
+cannot start there (Moneypenny's conversations, a charge, an Operation's Missions) and why each pool refuses it. The record is
+stored all the same.
+
 The harness's own kinds are one of these:
 
 | `kind` | The harness reads it as |

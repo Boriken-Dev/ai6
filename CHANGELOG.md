@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   off takes no new Mission and nobody is woken for its silence. One that is on and silent is down however long ago it was last heard
   from, and M is told. This replaces `stations stopping` and `resuming`, which could mark a Station for two hours at most, and the
   settings `stop_usual`, `stop_longest` and `[head_of_station] dark_window`.
+- **A save says when it leaves an Agent no account it may use:** saving an Agent, a pool, a charge or an Operation names the Agent,
+  the work it cannot start (Moneypenny's conversations, a charge, an Operation's Missions) and why each of its pools refuses it.
 - **Sign in to Grok from Outer Office and `ai6ctl pools login`,** as to Claude Code and Codex: AI6 keeps the login, renews it and
   gives it to every Station that may hold it.
 - **Sign in again to any account AI6 can sign in to,** from its menu and from its **Edit** dialog, which says why where it cannot be
