@@ -587,10 +587,20 @@ impl Source for RegistrySource {
         )
         .repairing(&described.repair_id)
         .running(&described.program, &described.config);
+        let signed =
+            crate::directorates::registry::node_grants::seal(wanted.clone(), &**sealer, now);
+        // A record under the certificate before this one ends with that one's revocation, so a
+        // renewed certificate signs it again while the old one still holds.
+        let signer = signed
+            .as_ref()
+            .ok()
+            .and_then(|signed| signed.seal.as_ref())
+            .map(|seal| seal.signer.as_str());
         if let Some(held) = self.registry.station_node(&described.station)?
             && held.same_node(&wanted)
             && held.seal.as_ref().is_some_and(|seal| {
                 now - seal.at < PUBLISH_AGAIN
+                    && signer.is_none_or(|signer| signer == seal.signer)
                     && check(
                         &held,
                         &described.station,
@@ -603,9 +613,8 @@ impl Source for RegistrySource {
         {
             return Ok(());
         }
-        let signed = crate::directorates::registry::node_grants::seal(wanted, &**sealer, now)
-            .map_err(io::Error::other)?;
-        self.registry.publish_station_node(&signed)
+        self.registry
+            .publish_station_node(&signed.map_err(io::Error::other)?)
     }
 
     fn audit_local_grant(&self, station: &str, notice: &LocalGrantNotice) -> io::Result<()> {

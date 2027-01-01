@@ -1416,6 +1416,53 @@ fn the_nodes_real_trust_setup_believes_its_pinned_root_and_a_revocation() {
 }
 
 #[test]
+fn a_renewed_certificate_signs_the_nodes_record_again_before_the_old_one_is_revoked() {
+    let world = World::new();
+    let key = Arc::new(SigningKey::generate());
+    let peer = Peer::new(&world, "me", false);
+    let signer_after_publish = |serial: u64| {
+        let source = RegistrySource::new(
+            Arc::clone(&world.registry) as Arc<dyn RegistryBackend>,
+            Some(Described {
+                station: "me".to_owned(),
+                node_id: peer.key.to_string(),
+                repair_id: peer.repair.to_string(),
+                endpoints: Vec::new(),
+                account: "ai6".to_owned(),
+                version: "1".to_owned(),
+                program: String::new(),
+                config: String::new(),
+            }),
+            Some(NodeTrust {
+                checker: Arc::new(world.authority.checker()),
+                sealer: Some(Arc::new(world.authority.station_with(
+                    Arc::clone(&key),
+                    "me",
+                    false,
+                    serial,
+                ))),
+                vault: None,
+            }),
+        );
+        source.publish().unwrap();
+        let held = world.registry.station_node("me").unwrap().unwrap();
+        let signed = check(
+            &held,
+            "me",
+            &Role::Station("me".to_owned()),
+            &world.authority.checker(),
+            unix_now(),
+        )
+        .unwrap();
+        signed.serial
+    };
+
+    let first = signer_after_publish(1);
+    let renewed = signer_after_publish(2);
+    assert_eq!((first, renewed), (1, 2));
+}
+
+#[test]
 fn a_reason_the_node_s_record_is_not_published_is_said_once_not_every_refresh() {
     use super::Publication;
     let world = World::new();

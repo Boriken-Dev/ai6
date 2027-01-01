@@ -253,6 +253,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **An Antigravity turn that ends on a used-up allowance is a limit,** not a finished turn: the account rests for the wait the notice
   names and the work goes to another account or waits.
+- **Revoking a renewed Station's old certificate no longer drops its node link:** the node signs its record again as soon as the
+  new certificate is there, instead of after the old one is refused.
 - **A standing Mission resumed without its Run's record files its outcome:** the Run opened then records the window it answers.
 - **M's repair of a Station whose host it cannot reach ends with a Report.** The attempt stopped with no end in the audit log and
   nobody was told that the Station was still dark; an unread log no longer keeps M from the restart either.
