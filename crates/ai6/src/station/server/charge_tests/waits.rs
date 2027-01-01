@@ -40,11 +40,13 @@ fn limit_items(state: &DaemonState) -> Vec<Degradation> {
         .collect()
 }
 
+/// Until the turn is refused and over: a check-in passes over a charge that is still busy with it.
 async fn refused_turn(state: &DaemonState, tag: &str) {
     tend_until(state, "the refused turn", || {
-        turn_lines(state, tag)
-            .iter()
-            .any(|line| line.contains("took no turn"))
+        !state.charges.busy_of(&scope(tag))
+            && turn_lines(state, tag)
+                .iter()
+                .any(|line| line.contains("took no turn"))
     })
     .await;
 }

@@ -213,6 +213,13 @@ impl ChargeDesk {
         Some((at - unix_now()).max(0.0))
     }
 
+    /// Whether a turn of the charge `scope` is under way, its record included.
+    #[cfg(test)]
+    pub(super) fn busy_of(&self, scope: &str) -> bool {
+        self.get(scope)
+            .is_some_and(|live| live.busy.load(Ordering::Acquire))
+    }
+
     /// Lets the charge `scope` be woken at once, as the tests move past a wait.
     #[cfg(test)]
     pub(super) fn end_wait_of(&self, scope: &str) {
