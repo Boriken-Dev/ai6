@@ -3650,6 +3650,14 @@ async fn sync_copies(node: &Node) {
     tokio::task::spawn_blocking(move || {
         share.runs.sync(&relay).unwrap();
         share.briefs.sync(&relay).unwrap();
+        // A Run is listed only while its gateway is known to be up, and the other one may have said
+        // so after this one's first round.
+        let started = Instant::now();
+        while relay.others_up() == 0 {
+            assert!(started.elapsed() < GUARD, "the other gateway is not up");
+            relay.sync_presence_for_test().unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
     })
     .await
     .unwrap();
@@ -3687,6 +3695,30 @@ async fn ha_run_a_mission_deleted_after_the_copy_read_its_run_is_on_no_board_and
         assert!(
             !board_has(b, "run-read").await,
             "{name}: B never gets it back"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_mission_deleted_after_the_sweep_took_its_run_is_off_the_board() {
+    let mut limits = unpolled_limits();
+    // No full read of the copy within the test but the delete's own.
+    limits.relay.resync = ai6::Seconds(Duration::from_secs(60));
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-swept", Some("x")).await.status(), 201);
+        sync_copies(b).await;
+        assert!(board_has(b, "run-swept").await, "{name}: B lists it before");
+        // As the sweep does with a Run whose record has closed.
+        pair.registry
+            .factor_retain(ai6::RUN_FAMILY, &mut |key, _| key != "run-swept")
+            .unwrap();
+
+        b.gateway.forget_mission("G", "mission-g").await;
+        assert!(
+            !board_has(b, "run-swept").await,
+            "{name}: B after the delete"
         );
     }
 }

@@ -251,6 +251,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A deleted Mission leaves the board at once:** the Run of a Mission deleted soon after it ended could stay listed until the
+  gateway next read all its Runs.
 - **An Antigravity turn that ends on a used-up allowance is a limit,** not a finished turn: the account rests for the wait the notice
   names and the work goes to another account or waits.
 - **Revoking a renewed Station's old certificate no longer drops its node link:** the node signs its record again as soon as the

@@ -972,11 +972,11 @@ impl Gateway {
                 })
                 .await;
         }
-        // What was written is what the board reads next: the copy takes it before the answer goes
-        // out, instead of at the next poll.
+        // The copies take this before the answer goes out, instead of at the next poll. The Runs are
+        // read whole: a poll brings what was written, and the sweep may have removed a closed Run.
         let (relay, share) = (Arc::clone(relay), Arc::clone(share));
         let _ = tokio::task::spawn_blocking(move || {
-            let runs = share.runs.sync(&relay);
+            let runs = share.runs.reread(&relay);
             let briefs = share.briefs.sync(&relay);
             runs.and(briefs)
         })

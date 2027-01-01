@@ -876,6 +876,12 @@ impl<T: serde::de::DeserializeOwned + Send + Sync + 'static> Mirror<T> {
             }
         }
     }
+
+    /// Replaces this copy with what the Registry holds, so a document removed there is gone here.
+    pub(crate) fn reread(&self, relay: &Relay) -> io::Result<()> {
+        relay.stats.read();
+        self.inner.resync(relay.registry.as_ref())
+    }
 }
 
 /// What the poller does to a mirror, whatever it holds.
@@ -2134,6 +2140,12 @@ impl Relay {
     fn presence_held(&self, driver: &Arc<dyn Driver>) -> bool {
         self.presence_frozen.load(Ordering::SeqCst)
             && std::ptr::addr_eq(Arc::as_ptr(driver), Arc::as_ptr(&self.presence.inner))
+    }
+
+    /// Reads who is up now, for a test whose poll does not come.
+    #[cfg(test)]
+    pub(crate) fn sync_presence_for_test(&self) -> io::Result<()> {
+        self.presence.sync(self)
     }
 
     /// Makes this gateway as one that has read no presence yet, and keeps it so, for a test.
