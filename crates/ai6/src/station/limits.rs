@@ -208,10 +208,6 @@ impl StationLimits {
         }
         for (key, seconds) in [
             ("harness.interrupt_grace", self.harness.interrupt_grace),
-            (
-                "head_of_station.dark_window",
-                self.head_of_station.dark_window,
-            ),
             ("accounts.script_time", self.accounts.script_time),
             ("accounts.login_read_retry", self.accounts.login_read_retry),
             ("accounts.login_read_keep", self.accounts.login_read_keep),
@@ -2131,15 +2127,6 @@ pub struct HeadOfStationLimits {
     #[schema(title = "Longest provisioning audit target", format = "bytes")]
     #[map(default = HeadOfStationLimits::default().audit_target_bytes)]
     pub audit_target_bytes: Limit,
-    /// Seconds back from now in which a Station that checked in and has not since is reported
-    /// gone dark by M's charge, more than 0.
-    #[schema(
-        title = "How far back a dark Station is looked for",
-        format = "seconds"
-    )]
-    #[map(default = HeadOfStationLimits::default().dark_window)]
-    #[builder(rank = "descending")]
-    pub dark_window: Seconds,
 }
 
 impl Default for HeadOfStationLimits {
@@ -2149,7 +2136,6 @@ impl Default for HeadOfStationLimits {
             survey_entries: Limit::at(500_000),
             reason_bytes: Limit::at(2_000),
             audit_target_bytes: Limit::at(500),
-            dark_window: Seconds::new(DAY),
         }
     }
 }
@@ -3023,10 +3009,8 @@ mod tests {
     /// record, and a zero is refused.
     #[test]
     fn the_policy_constants_are_settings_whose_defaults_are_the_old_values() {
-        let day = Duration::from_secs(86_400);
         let defaults = StationLimits::default();
         assert_eq!(defaults.harness.interrupt_grace.0, Duration::from_secs(10));
-        assert_eq!(defaults.head_of_station.dark_window.0, day);
         assert_eq!(defaults.accounts.script_operations, 5_000_000);
         assert_eq!(defaults.accounts.script_time.0, Duration::from_secs(120));
         assert_eq!(defaults.accounts.error_bytes, Limit::at(512));
@@ -3068,7 +3052,10 @@ mod tests {
         assert_eq!(defaults.theater_tools.client_margin, Seconds::new(30));
         assert_eq!(defaults.charges.tool_error_bytes, Limit::at(300));
         assert_eq!(defaults.charges.failure_chars, Limit::at(1_024));
-        assert_eq!(defaults.charges.unanswered_window.0, 7 * day);
+        assert_eq!(
+            defaults.charges.unanswered_window.0,
+            Duration::from_secs(7 * DAY)
+        );
         assert_eq!(defaults.charges.detail_entries, Limit::at(10));
         assert_eq!(defaults.charges.heal_log_lines, 40);
         assert_eq!(defaults.charges.heal_report_lines, Limit::at(12));
@@ -3077,7 +3064,7 @@ mod tests {
         assert_eq!(defaults.probes.claims, Limit::at(16));
 
         let set = read(
-            "[harness]\ninterrupt_grace = 3\n[head_of_station]\ndark_window = 3600\n\
+            "[harness]\ninterrupt_grace = 3\n\
              [accounts]\nscript_operations = 7\nscript_time = 9\nerror_bytes = 11\n\
              usage_result_chars = 12\nlogin_read_retry = 13\nlogin_read_keep = 14\n[peers]\njoin_timeout = 120\n\
              [oversight]\nmissions_page = 5\n[ledger]\nsubagents = 2\nsubagent_text_bytes = 3\n\
@@ -3087,10 +3074,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(set.harness.interrupt_grace.0, Duration::from_secs(3));
-        assert_eq!(
-            set.head_of_station.dark_window.0,
-            Duration::from_secs(3_600)
-        );
         assert_eq!(set.accounts.script_operations, 7);
         assert_eq!(set.accounts.script_time.0, Duration::from_secs(9));
         assert_eq!(set.accounts.error_bytes, Limit::at(11));

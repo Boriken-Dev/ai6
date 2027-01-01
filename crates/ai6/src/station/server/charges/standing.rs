@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -86,7 +87,6 @@ impl Standing {
     /// Reads the Stations and the Runs now; unreadable ones leave the Report's `about` out rather
     /// than guessing. Blocks.
     pub(in crate::station::server) fn read(state: &DaemonState, now: f64, bound: Limit) -> Self {
-        let dark_window = state.station.limits().head_of_station.dark_window.0;
         let alive_within = state.intake.limits().stations.gone_dark_after.0;
         let alive: Vec<String> = state
             .intake
@@ -100,7 +100,7 @@ impl Standing {
             .unwrap_or_default();
         let stations = state
             .intake
-            .stations(dark_window.max(alive_within))
+            .stations(Duration::MAX)
             .map(|records| {
                 records
                     .iter()

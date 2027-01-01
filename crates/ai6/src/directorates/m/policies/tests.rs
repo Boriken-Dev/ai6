@@ -237,7 +237,6 @@ fn cases() -> Vec<Case> {
             &[],
             |s| {
                 s.harness.interrupt_grace = Seconds::new(1);
-                s.head_of_station.dark_window = Seconds::new(3600);
                 s.charges.said_bytes = Limit::UNBOUNDED;
                 s.safehouses.rollover_reason_chars = Limit::at(10);
                 s.accounts.script_operations = 10;

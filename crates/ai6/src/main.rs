@@ -203,6 +203,8 @@ impl Command {
                 RegistryCommand::Move
                     | RegistryCommand::MoveBack
                     | RegistryCommand::Brief { settle: true, .. }
+                    | RegistryCommand::StationOff { .. }
+                    | RegistryCommand::StationOn { .. }
             ),
             Self::Plugins { command } => {
                 matches!(command, PluginsCommand::Pin { import: true, .. })
@@ -251,6 +253,33 @@ enum RegistryCommand {
         reason: Option<String>,
         /// Who settles it, for the Mission's outcome and the audit log (default: the user).
         #[arg(long, requires = "settle")]
+        by: Option<String>,
+    },
+    /// Turn Stations off: each takes no new Mission, and nobody is woken for its silence or heals
+    /// it. Its Runs go on. Needs no gateway, so a deploy that stops the gateway can say so; it
+    /// writes only to a database of this build's schema.
+    StationOff {
+        /// The Stations' IDs.
+        #[arg(required = true, value_name = "STATION")]
+        stations: Vec<String>,
+        /// For how long (`90`, `30m`, `24h`, `7d`); it is on again then, or when it checks in after
+        /// it was silent. Without it a Station is off until it is turned on.
+        #[arg(long = "for", value_name = "TIME", value_parser = ai6::parse_pairing_duration)]
+        length: Option<std::time::Duration>,
+        /// Why, shown wherever the Station is.
+        #[arg(long)]
+        reason: String,
+        /// Who turns it off (default: the user).
+        #[arg(long)]
+        by: Option<String>,
+    },
+    /// Turn Stations on: they take Missions, and one that is silent is down.
+    StationOn {
+        /// The Stations' IDs.
+        #[arg(required = true, value_name = "STATION")]
+        stations: Vec<String>,
+        /// Who turns it on, for the audit log (default: the user).
+        #[arg(long)]
         by: Option<String>,
     },
 }
@@ -4417,6 +4446,19 @@ fn registry_command(
             reason,
             by,
         } => mend_brief((&located, opens), key, settle, keep, reason, by),
+        RegistryCommand::StationOff {
+            stations,
+            length,
+            reason,
+            by,
+        } => {
+            let registry = registry_of_this_build(&located, opens)?;
+            turn_stations(registry.as_ref(), &stations, Some((length, &reason)), by)
+        }
+        RegistryCommand::StationOn { stations, by } => {
+            let registry = registry_of_this_build(&located, opens)?;
+            turn_stations(registry.as_ref(), &stations, None, by)
+        }
         RegistryCommand::MoveBack => {
             let mut said = Vec::new();
             for NamedDatabase {
@@ -4447,6 +4489,115 @@ fn registry_command(
             Ok(said.join("\n"))
         }
     }
+}
+
+/// Opens the Registry, refusing a database whose schema this build would move: a command beside
+/// running Stations of another build leaves their tables as they are.
+fn registry_of_this_build(
+    located: &Located<Bootstrap>,
+    opens: Opens,
+) -> Result<Arc<dyn ai6::RegistryBackend>, String> {
+    let location = located
+        .registry_location()
+        .map_err(|error| error.to_string())?;
+    if is_sql_location(&location) {
+        let moved = sql_options(
+            &located.value.registry,
+            located.registry_password(),
+            "Registry",
+        )?
+        .into_builder()
+        .migrate(false)
+        .build()
+        .schema_move(&location)
+        .map_err(|error| format!("the Registry cannot be read: {error}"))?;
+        if let Some(moved) = moved {
+            return Err(format!(
+                "the Registry is of another build ({moved}): use that build's `ai6`"
+            ));
+        }
+    }
+    open_registry(located, opens).map_err(|failure| failure.message)
+}
+
+/// Who a command says acted: the name given, else the user it runs as.
+fn acting(by: Option<String>) -> String {
+    by.or_else(|| std::env::var("USER").ok())
+        .or_else(|| std::env::var("USERNAME").ok())
+        .unwrap_or_else(|| "operator".to_owned())
+}
+
+/// Seconds of this host's clock, for an audit record.
+fn unix_seconds() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+/// Runs `ai6 registry station-off` with a time and a reason, and `station-on` with none, audited as
+/// the gateway's own are. A name no Station has is refused before any is changed.
+fn turn_stations(
+    registry: &dyn ai6::RegistryBackend,
+    stations: &[String],
+    off: Option<(Option<std::time::Duration>, &str)>,
+    by: Option<String>,
+) -> Result<String, String> {
+    let by = acting(by);
+    let known = registry
+        .stations(std::time::Duration::MAX)
+        .map_err(|error| format!("the Stations cannot be read: {error}"))?;
+    if let Some(unknown) = stations
+        .iter()
+        .find(|name| !known.iter().any(|record| record.station() == name.as_str()))
+    {
+        let names: Vec<_> = known.iter().map(|record| record.station()).collect();
+        return Err(format!(
+            "no Station is named {unknown:?}; there are: {}",
+            names.join(", ")
+        ));
+    }
+    let mut said = Vec::new();
+    for station in stations {
+        let (action, target) = match &off {
+            Some((length, reason)) => (
+                "station.stop",
+                ai6::directorates::registry::stops::audit_target(station, *length, reason),
+            ),
+            None => ("station.stop.clear", station.clone()),
+        };
+        registry
+            .record_audit(&ai6::directorates::registry::store::AuditRecord {
+                id: format!("{action}-{}", uuid::Uuid::new_v4().simple()),
+                actor: format!("operator:{by}"),
+                action: action.to_owned(),
+                operation: String::new(),
+                resource: Some(format!("station:{station}")),
+                target,
+                at: unix_seconds(),
+            })
+            .map_err(|error| {
+                format!("{station} is as it was, the audit log takes no record: {error}")
+            })?;
+        said.push(match &off {
+            Some((length, reason)) => {
+                let stop = registry
+                    .stop_station(station, *length, reason, &by)
+                    .map_err(|error| format!("{station} was not turned off: {error}"))?;
+                format!(
+                    "{station} is {}",
+                    ai6::wire::StationStopped::from(stop).line()
+                )
+            }
+            None => match registry
+                .resume_station(station)
+                .map_err(|error| format!("{station} was not turned on: {error}"))?
+            {
+                Some(_) => format!("{station} is on"),
+                None => format!("{station} was on already"),
+            },
+        });
+    }
+    Ok(said.join("\n"))
 }
 
 /// Runs `ai6 registry brief`: lists the stored briefs that do not read, shows one by the parts of
@@ -4514,17 +4665,12 @@ fn mend_brief(
         return Ok(said.join("\n"));
     }
     let keep = keep.ok_or("--settle needs --keep FILE")?;
-    let by = by
-        .or_else(|| std::env::var("USER").ok())
-        .or_else(|| std::env::var("USERNAME").ok())
-        .unwrap_or_else(|| "operator".to_owned());
+    let by = acting(by);
     let reason = reason.unwrap_or_else(|| {
         "its stored record did not read, and was settled by hand with `ai6 registry brief`"
             .to_owned()
     });
-    let at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+    let at = unix_seconds();
     let settled = registry
         .settle_unreadable_brief(&key, &by, &reason, at, &mut |kept| {
             let named = |error: std::io::Error| {
@@ -5541,6 +5687,8 @@ mod tests {
         "registry move",
         "registry move-back",
         "registry brief key --settle --keep file",
+        "registry station-off s --reason r",
+        "registry station-on s",
         "plugins pin --import lib",
         "theater serve",
     ];

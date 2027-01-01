@@ -116,7 +116,7 @@ class WireStationBoardStations {
   /// How the polls of each Source go, of the Operations the person may read. Only the Headquarters Station polls, so any other has none.
   final List<WireStationBoardStationsSourcePolls> sourcePolls;
 
-  /// Set while a person or a deploy has said the Station is stopped on purpose: until when, by whom and why. Nobody is woken for its silence until then; the mark is shown wherever the Station is, since it hides a fault if it is forgotten.
+  /// Set while the Station is off: since and until when, by whom and why. It takes no new Mission and nobody is woken for its silence; that it is off is shown wherever the Station is.
   final WireStationBoardStationsStopped? stopped;
 
   factory WireStationBoardStations.fromJson(Map<String, dynamic> json) => WireStationBoardStations(
@@ -786,29 +786,29 @@ class WireStationBoardStationsSourcePollsFailed {
   );
 }
 
-/// Set while a person or a deploy has said the Station is stopped on purpose: until when, by whom and why. Nobody is woken for its silence until then; the mark is shown wherever the Station is, since it hides a fault if it is forgotten.
+/// Set while the Station is off: since and until when, by whom and why. It takes no new Mission and nobody is woken for its silence; that it is off is shown wherever the Station is.
 class WireStationBoardStationsStopped {
   const WireStationBoardStationsStopped({
-    required this.until,
+    this.until,
     required this.reason,
     required this.by,
     required this.at,
   });
 
-  /// When the mark ends by itself, as Unix seconds of the Registry's clock.
-  final double until;
+  /// When it is on again by itself, as Unix seconds of the Registry's clock; absent, it is off until it is turned on.
+  final double? until;
 
-  /// Why the Station is stopped.
+  /// Why the Station is off.
   final String reason;
 
-  /// Who said so.
+  /// Who turned it off.
   final String by;
 
-  /// When it was said, as Unix seconds of the Registry's clock.
+  /// When it was turned off, as Unix seconds of the Registry's clock.
   final double at;
 
   factory WireStationBoardStationsStopped.fromJson(Map<String, dynamic> json) => WireStationBoardStationsStopped(
-    until: (json['until'] as num).toDouble(),
+    until: json['until'] == null ? null : (json['until'] as num).toDouble(),
     reason: json['reason'] as String,
     by: json['by'] as String,
     at: (json['at'] as num).toDouble(),

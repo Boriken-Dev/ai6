@@ -2354,7 +2354,7 @@ async fn execute(
                 Some(stations_pairing::StationsCommand::Forget { station }) => {
                     stations_pairing::run_forget(&client, &server, &token, &station).await?;
                 }
-                Some(stations_pairing::StationsCommand::Stopping {
+                Some(stations_pairing::StationsCommand::Off {
                     which,
                     length,
                     reason,
@@ -2364,18 +2364,16 @@ async fn execute(
                     } else {
                         None
                     };
-                    stations_stop::run_stopping(
-                        &client, &server, &token, which, length, reason, board,
-                    )
-                    .await?;
+                    stations_stop::run_off(&client, &server, &token, which, length, reason, board)
+                        .await?;
                 }
-                Some(stations_pairing::StationsCommand::Resuming { which }) => {
+                Some(stations_pairing::StationsCommand::On { which }) => {
                     let board = if which.all {
                         Some(stations(&client, &server, &token).await?)
                     } else {
                         None
                     };
-                    stations_stop::run_resuming(&client, &server, &token, which, board).await?;
+                    stations_stop::run_on(&client, &server, &token, which, board).await?;
                 }
             }
         }

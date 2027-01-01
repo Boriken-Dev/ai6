@@ -8,7 +8,7 @@ import '../theme/oo_theme.dart';
 enum StationHealth {
   online('Online', 'Online', Icons.check_circle),
   degraded('Degraded', 'Degraded', Icons.warning_amber),
-  stopped('Stopped on purpose', 'Stopped', Icons.stop_circle_outlined),
+  off('Off', 'Off', Icons.power_settings_new),
   dark('Dark', 'Dark', Icons.link_off);
 
   const StationHealth(this.word, this.label, this.icon);
@@ -19,8 +19,10 @@ enum StationHealth {
   final String label;
   final IconData icon;
 
-  static StationHealth of(StationSummary station) => !station.healthy
-      ? (station.stopped != null ? stopped : dark)
+  static StationHealth of(StationSummary station) => station.stopped != null
+      ? off
+      : !station.healthy
+      ? dark
       : station.degraded.isNotEmpty
       ? degraded
       : online;
@@ -28,7 +30,7 @@ enum StationHealth {
   Color color(OoTokens tokens) => switch (this) {
     online => tokens.success,
     degraded => tokens.warning,
-    stopped => tokens.muted,
+    off => tokens.muted,
     dark => tokens.danger,
   };
 }

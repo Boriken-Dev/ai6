@@ -1,5 +1,5 @@
-//! `ai6ctl stations stopping` and `resuming`: say that Stations are stopped on purpose until a time,
-//! for a reason (nobody is woken for their silence until then), or that they are not.
+//! `ai6ctl stations off` and `on`: turn Stations off for a reason, until they are turned on or for a
+//! time (they take no new Mission and nobody is woken for their silence), and on.
 //!
 //! Each Station is a call of its own to `/v1/user/stations/{id}/stopped`, which needs
 //! `station.configure` on it; one refused does not hold back the others, and the exit is a failure
@@ -11,14 +11,14 @@ use reqwest::{Client, Method, Url};
 use crate::access::{exchange_typed, url};
 use crate::plain;
 
-/// What `stopping` and `resuming` name: Stations by ID, or every one the board shows.
+/// What `off` and `on` name: Stations by ID, or every one the board shows.
 #[derive(Debug, clap::Args)]
 pub(crate) struct Which {
     /// The Stations, by ID.
     #[arg(required_unless_present = "all", conflicts_with = "all")]
     pub(crate) stations: Vec<String>,
     /// Every Station the board shows that checks in now: one that is silent already is named to be
-    /// marked. For `resuming`, each that has a mark.
+    /// turned off. For `on`, each that is off.
     #[arg(long)]
     pub(crate) all: bool,
 }
@@ -42,8 +42,8 @@ fn chosen(
     })
 }
 
-/// `stations stopping NAME... [--for 15m] --reason TEXT`.
-pub(crate) async fn run_stopping(
+/// `stations off NAME... [--for 15m] --reason TEXT`.
+pub(crate) async fn run_off(
     client: &Client,
     server: &Url,
     token: &str,
@@ -64,12 +64,12 @@ pub(crate) async fn run_stopping(
         .filter(|_| which.all)
     {
         eprintln!(
-            "Station {}: already silent, not marked; name it to mark it",
+            "Station {}: already silent, left on; name it to turn it off",
             plain(silent)
         );
     }
     if names.is_empty() {
-        return Err("no Station is shown to mark".to_owned());
+        return Err("no Station is shown to turn off".to_owned());
     }
     let request = StationStopRequest { seconds, reason };
     let mut refused = 0;
@@ -95,8 +95,8 @@ pub(crate) async fn run_stopping(
     outcome(refused, names.len())
 }
 
-/// `stations resuming NAME...`.
-pub(crate) async fn run_resuming(
+/// `stations on NAME...`.
+pub(crate) async fn run_on(
     client: &Client,
     server: &Url,
     token: &str,
@@ -105,7 +105,7 @@ pub(crate) async fn run_resuming(
 ) -> Result<(), String> {
     let names = chosen(&which, board.as_ref(), |station| station.stopped.is_some());
     if names.is_empty() {
-        println!("no Station has a mark");
+        println!("no Station is off");
         return Ok(());
     }
     let mut refused = 0;
@@ -121,7 +121,7 @@ pub(crate) async fn run_resuming(
         )
         .await
         {
-            Ok(_) => println!("Station {}: no longer stopped on purpose", plain(name)),
+            Ok(_) => println!("Station {}: on", plain(name)),
             Err(why) => {
                 refused += 1;
                 eprintln!("Station {}: {}", plain(name), plain(&why));
@@ -159,13 +159,13 @@ mod tests {
     }
 
     #[test]
-    fn stopping_names_stations_or_all_with_a_time_and_a_reason() {
-        let Ok(StationsCommand::Stopping {
+    fn off_names_stations_or_all_with_a_time_and_a_reason() {
+        let Ok(StationsCommand::Off {
             which,
             length,
             reason,
         }) = parsed(&[
-            "stopping",
+            "off",
             "station-a",
             "station-b",
             "--for",
@@ -181,24 +181,24 @@ mod tests {
             (length.as_deref(), reason.as_str()),
             (Some("15m"), "deploy")
         );
-        let Ok(StationsCommand::Stopping { which, length, .. }) =
-            parsed(&["stopping", "--all", "--reason", "deploy"])
+        let Ok(StationsCommand::Off { which, length, .. }) =
+            parsed(&["off", "--all", "--reason", "deploy"])
         else {
             panic!("did not parse");
         };
         assert!(which.all && which.stations.is_empty() && length.is_none());
         // A reason is always given; Stations or `--all`, not both and not neither.
-        assert!(parsed(&["stopping", "station-a"]).is_err());
-        assert!(parsed(&["stopping", "--reason", "x"]).is_err());
-        assert!(parsed(&["stopping", "station-a", "--all", "--reason", "x"]).is_err());
+        assert!(parsed(&["off", "station-a"]).is_err());
+        assert!(parsed(&["off", "--reason", "x"]).is_err());
+        assert!(parsed(&["off", "station-a", "--all", "--reason", "x"]).is_err());
         assert!(matches!(
-            parsed(&["resuming", "--all"]),
-            Ok(StationsCommand::Resuming { .. })
+            parsed(&["on", "--all"]),
+            Ok(StationsCommand::On { .. })
         ));
     }
 
     #[test]
-    fn all_means_the_stations_that_check_in_and_resuming_only_the_marked() {
+    fn all_means_the_stations_that_check_in_and_on_only_those_that_are_off() {
         let board: StationBoard = serde_json::from_value(serde_json::json!({
             "stations": [
                 {"station_id": "a", "healthy": true, "headquarters": false, "seen": 1.0,
@@ -223,7 +223,7 @@ mod tests {
             stations: vec!["b".to_owned()],
             all: false,
         };
-        assert_eq!(chosen(&named, None, |_| false), ["b"], "a name is marked");
+        assert_eq!(chosen(&named, None, |_| false), ["b"], "a name is taken");
         assert!(
             board.stations[0]
                 .stopped

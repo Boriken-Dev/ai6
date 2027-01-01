@@ -1521,28 +1521,16 @@ pub struct StationLimits {
     #[map(default = StationLimits::default().gone_dark_after)]
     #[builder(rank = "descending")]
     pub gone_dark_after: Seconds,
-    /// Seconds a Station is marked stopped on purpose for when the person or the deploy names no
-    /// time. Nobody is woken for its silence until then.
-    #[schema(title = "A Station is stopped on purpose for")]
-    #[map(default = StationLimits::default().stop_usual)]
-    #[builder(rank = "descending")]
-    pub stop_usual: Seconds,
-    /// The longest a Station may be marked stopped on purpose. A call for more is refused naming
-    /// this limit: the mark hides a Station's silence, so its length is bounded.
-    #[schema(title = "Longest a Station may be stopped on purpose")]
-    #[map(default = StationLimits::default().stop_longest)]
-    #[builder(rank = "descending")]
-    pub stop_longest: Seconds,
-    /// Seconds after its lease lapsed that a Mission stays with a Station stopped on purpose. Past
-    /// them another Station that could do the work takes it over, as when a Station is lost; a
-    /// Mission no other Station could take stays until the mark ends. `none` keeps every Mission
-    /// for as long as the mark lasts.
-    #[schema(title = "A stopped Station keeps its Missions for")]
+    /// Seconds after its lease lapsed that a Mission stays with a Station that is off. Past them
+    /// another Station that could do the work takes it over, as when a Station is lost; a Mission
+    /// no other Station could take stays until the Station is on. `none` keeps every Mission for
+    /// as long as the Station is off.
+    #[schema(title = "A Station that is off keeps its Missions for")]
     #[map(default = StationLimits::default().stop_keeps_work)]
     #[builder(rank = "descending")]
     pub stop_keeps_work: TimeLimit,
-    /// Bytes of the reason, and of the name of who set it, in a Station's stop mark.
-    #[schema(title = "Longest reason for a Station's stop", format = "bytes")]
+    /// Bytes of the reason a Station is off, and of the name of who turned it off.
+    #[schema(title = "Longest reason a Station is off", format = "bytes")]
     #[map(default = StationLimits::default().stop_text_bytes)]
     #[builder(rank = "descending")]
     pub stop_text_bytes: Limit,
@@ -1571,8 +1559,6 @@ impl Default for StationLimits {
             settings_bytes: Limit::at(4_096),
             mission_capacity: Limit::at(1_024),
             gone_dark_after: Seconds::new(180),
-            stop_usual: Seconds::new(15 * 60),
-            stop_longest: Seconds::new(2 * 3_600),
             stop_keeps_work: TimeLimit::secs(15 * 60),
             stop_text_bytes: Limit::at(512),
             verifying_gone_after: TimeLimit::secs(6 * 3_600),

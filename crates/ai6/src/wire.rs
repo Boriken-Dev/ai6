@@ -423,9 +423,8 @@ pub struct BoardStation {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[map(default)]
     pub source_polls: Vec<BoardSourcePoll>,
-    /// Set while a person or a deploy has said the Station is stopped on purpose: until when, by
-    /// whom and why. Nobody is woken for its silence until then; the mark is shown wherever the
-    /// Station is, since it hides a fault if it is forgotten.
+    /// Set while the Station is off: since and until when, by whom and why. It takes no new
+    /// Mission and nobody is woken for its silence; that it is off is shown wherever the Station is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<StationStopped>,
 }
@@ -474,16 +473,18 @@ pub struct BoardPollFailure {
     pub error: Option<String>,
 }
 
-/// A Station stopped on purpose, as the board and the gateway name it.
+/// A Station that is off, as the board and the gateway name it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
 pub struct StationStopped {
-    /// When the mark ends by itself, as Unix seconds of the Registry's clock.
-    pub until: f64,
-    /// Why the Station is stopped.
+    /// When it is on again by itself, as Unix seconds of the Registry's clock; absent, it is off
+    /// until it is turned on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<f64>,
+    /// Why the Station is off.
     pub reason: String,
-    /// Who said so.
+    /// Who turned it off.
     pub by: String,
-    /// When it was said, as Unix seconds of the Registry's clock.
+    /// When it was turned off, as Unix seconds of the Registry's clock.
     pub at: f64,
 }
 
@@ -499,28 +500,27 @@ impl From<crate::directorates::registry::stops::StationStop> for StationStopped 
 }
 
 impl StationStopped {
-    /// The one sentence every place a Station is shown says of it: "stopped on purpose until
-    /// 2026-12-24T10:00:00Z, by alice: deploy".
+    /// The one sentence every place a Station is shown says of it: "off since
+    /// 2026-12-24T10:00:00Z, by alice: a new disk", or "off until ..." for one with a time.
     #[must_use]
     pub fn line(&self) -> String {
         use time::format_description::well_known::Rfc3339;
+        let (word, second) = self
+            .until
+            .map_or(("since", self.at), |until| ("until", until));
         #[expect(clippy::cast_possible_truncation, reason = "whole seconds of a date")]
-        let until = time::OffsetDateTime::from_unix_timestamp(self.until as i64)
+        let date = time::OffsetDateTime::from_unix_timestamp(second as i64)
             .ok()
             .and_then(|at| at.format(&Rfc3339).ok())
-            .unwrap_or_else(|| format!("{:.0}", self.until));
-        format!(
-            "stopped on purpose until {until}, by {}: {}",
-            self.by, self.reason
-        )
+            .unwrap_or_else(|| format!("{second:.0}"));
+        format!("off {word} {date}, by {}: {}", self.by, self.reason)
     }
 }
 
-/// `PUT /v1/user/stations/{id}/stopped`: say a Station is stopped on purpose.
+/// `PUT /v1/user/stations/{id}/stopped`: turn a Station off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
 pub struct StationStopRequest {
-    /// For how many seconds; absent takes `[registry.limits.stations] stop_usual`. A time past
-    /// `stop_longest` is refused naming that limit.
+    /// For how many seconds; absent, until it is turned on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<u64>,
     /// Why, as a person reads it later.

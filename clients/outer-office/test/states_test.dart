@@ -76,7 +76,7 @@ class Gateway {
   /// Seconds since the epoch the Station last checked in.
   double stationSeen = 1_900_000_000;
 
-  /// Set, the Station is stopped on purpose: the board says until when, by whom and why.
+  /// Set, the Station is off: the board says since or until when, by whom and why.
   Map<String, Object>? stationStopped;
 
   int posts() =>
@@ -119,6 +119,21 @@ class Gateway {
         ],
       });
     }
+    if (path == '/v1/user/stations/hq/stopped') {
+      if (request.method == 'DELETE') {
+        stationStopped = null;
+        return ok({'station_id': 'hq'});
+      }
+      final asked = jsonDecode(request.body) as Map<String, dynamic>;
+      stationStopped = {
+        if (asked['seconds'] case final num seconds)
+          'until': 1_900_000_050.0 + seconds,
+        'reason': asked['reason'] as String,
+        'by': 'operator',
+        'at': 1_900_000_050.0,
+      };
+      return ok(stationStopped!);
+    }
     if (path == '/v1/user/profile') {
       if (profileStatus != 200) return http.Response('', profileStatus);
       return ok({
@@ -139,7 +154,12 @@ class Gateway {
             ],
           },
         ],
-        'stations': <Object>[],
+        'stations': [
+          {
+            'station_id': 'hq',
+            'actions': ['station.read', 'station.configure'],
+          },
+        ],
         'moneypenny': true,
       });
     }
@@ -618,7 +638,7 @@ void main() {
     expect(find.text('Last check-in 5 s ago'), findsOneWidget);
   });
 
-  testWidgets('a Station stopped on purpose says until when, by whom and why', (
+  testWidgets('a Station that is off says until when, by whom and why', (
     tester,
   ) async {
     final clock = ooClock;
@@ -639,14 +659,75 @@ void main() {
     addTearDown(board.dispose);
     await board.login('operator', 'secret');
     await openAt(tester, board, '/stations?station_id=hq');
-    expect(find.textContaining('stopped on purpose until '), findsOneWidget);
+    expect(find.textContaining('off until '), findsOneWidget);
     expect(find.textContaining('by alice: deploy 20261224a'), findsOneWidget);
     expect(find.textContaining('No check-in for'), findsNothing);
 
     gateway.stationStopped = null;
     await refresh(tester, board);
-    expect(find.textContaining('stopped on purpose'), findsNothing);
+    expect(find.textContaining('off until '), findsNothing);
     expect(find.text('No check-in for 50 s'), findsOneWidget);
+  });
+
+  testWidgets('a person turns a Station off for a reason, and on', (
+    tester,
+  ) async {
+    final clock = ooClock;
+    addTearDown(() => ooClock = clock);
+    ooClock = () => DateTime.fromMillisecondsSinceEpoch(1_900_000_050 * 1000);
+    final gateway = Gateway()..stationSeen = 1_900_000_045;
+    final board = MissionBoard(
+      apiOrigin: Uri.parse('https://oo.example'),
+      client: MockClient(gateway.handle),
+    );
+    addTearDown(board.dispose);
+    await board.login('operator', 'secret');
+    await openAt(tester, board, '/stations?station_id=hq');
+    final power = find.byKey(const ValueKey('station-switch'));
+    final confirm = find.byKey(const ValueKey('station-off-confirm'));
+    List<(String, String)> turns() => [
+      for (final request in gateway.requests)
+        if (request.url.path.endsWith('/stopped'))
+          (request.method, request.body),
+    ];
+
+    await tester.tap(power);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    await tester.enterText(
+      find.byKey(const ValueKey('station-off-reason')),
+      'a new disk',
+    );
+    await tester.pump();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(turns().last, ('PUT', jsonEncode({'reason': 'a new disk'})));
+    expect(tester.widget<SwitchListTile>(power).value, isFalse);
+    expect(find.textContaining('off since '), findsOneWidget);
+    expect(find.textContaining('by operator: a new disk'), findsOneWidget);
+
+    await tester.tap(power);
+    await tester.pumpAndSettle();
+    expect(turns().last, ('DELETE', ''));
+    expect(tester.widget<SwitchListTile>(power).value, isTrue);
+
+    await tester.tap(power);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('station-off-reason')),
+      'deploy',
+    );
+    await tester.tap(find.byKey(const ValueKey('station-off-time')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('For 15 minutes').last);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(turns().last, (
+      'PUT',
+      jsonEncode({'reason': 'deploy', 'seconds': 900}),
+    ));
+    expect(find.textContaining('off until '), findsOneWidget);
   });
 
   testWidgets('no visible Operation is said without saying whether any exist', (

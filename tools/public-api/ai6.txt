@@ -2783,6 +2783,7 @@ pub ai6::directorates::m::placement::StationFacts::healthy: bool
 pub ai6::directorates::m::placement::StationFacts::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::directorates::m::placement::StationFacts::limits: ai6::directorates::m::placement::ResourceLimits
 pub ai6::directorates::m::placement::StationFacts::load: usize
+pub ai6::directorates::m::placement::StationFacts::off: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::placement::StationFacts::resources: core::option::Option<ai6::directorates::m::placement::Resources>
 pub ai6::directorates::m::placement::StationFacts::roles: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::placement::StationFacts::running: usize
@@ -2792,6 +2793,7 @@ pub ai6::directorates::m::placement::StationFacts::theaters: alloc::vec::Vec<ai6
 impl ai6::directorates::m::placement::StationFacts
 pub fn ai6::directorates::m::placement::StationFacts::from_record(&ai6::directorates::registry::store::StationRecord, f64, core::time::Duration, usize) -> Self
 pub fn ai6::directorates::m::placement::StationFacts::occupied(&self) -> usize
+pub fn ai6::directorates::m::placement::StationFacts::with_stops(self, &[ai6::directorates::registry::stops::StationStop]) -> Self
 pub const ai6::directorates::m::placement::DEFAULT_MAX_CPU_PERCENT: u32
 pub const ai6::directorates::m::placement::DEFAULT_MIN_FREE_MEMORY_MB: u64
 pub fn ai6::directorates::m::placement::execution_mode(&ai6::directorates::m::theaters::TheaterSummary) -> core::result::Result<ai6::directorates::m::placement::ExecutionMode, alloc::string::String>
@@ -9273,17 +9275,17 @@ pub trait ai6::directorates::registry::backend::StationStopStore
 pub fn ai6::directorates::registry::backend::StationStopStore::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::backend::StationStopStore::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::backend::StationStopStore::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::backend::StationStopStore::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::backend::StationStopStore::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::store::FileRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::store::FileRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 pub trait ai6::directorates::registry::backend::StationStore
 pub fn ai6::directorates::registry::backend::StationStore::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::StationStore::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -10786,9 +10788,7 @@ pub ai6::directorates::registry::limits::StationLimits::record_bytes: ai6_api::l
 pub ai6::directorates::registry::limits::StationLimits::records: ai6_api::limit::Limit
 pub ai6::directorates::registry::limits::StationLimits::settings_bytes: ai6_api::limit::Limit
 pub ai6::directorates::registry::limits::StationLimits::stop_keeps_work: ai6::bounds::TimeLimit
-pub ai6::directorates::registry::limits::StationLimits::stop_longest: ai6::bounds::Seconds
 pub ai6::directorates::registry::limits::StationLimits::stop_text_bytes: ai6_api::limit::Limit
-pub ai6::directorates::registry::limits::StationLimits::stop_usual: ai6::bounds::Seconds
 pub ai6::directorates::registry::limits::StationLimits::verifying_gone_after: ai6::bounds::TimeLimit
 pub ai6::directorates::registry::limits::StationLimits::verifying_report_after: ai6::bounds::TimeLimit
 impl core::default::Default for ai6::directorates::registry::limits::StationLimits
@@ -11023,9 +11023,7 @@ pub fn ai6::directorates::registry::limits::StationLimitsSetters::record_bytes(s
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::records(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::settings_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::stop_keeps_work(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
-pub fn ai6::directorates::registry::limits::StationLimitsSetters::stop_longest(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::stop_text_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
-pub fn ai6::directorates::registry::limits::StationLimitsSetters::stop_usual(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::verifying_gone_after(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::verifying_report_after(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub trait ai6::directorates::registry::limits::TimelineLimitsSetters: coqui_builder::builder::Holds<ai6::directorates::registry::limits::TimelineLimits> + core::marker::Sized
@@ -13710,7 +13708,7 @@ impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates:
 pub fn ai6::directorates::registry::sql::SqlRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::store::AccessTokenStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::asked_ttl(&self, &str) -> core::io::error::Result<core::option::Option<core::time::Duration>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::extend_access_token(&self, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
@@ -13854,27 +13852,29 @@ pub ai6::directorates::registry::stops::StationStop::at: f64
 pub ai6::directorates::registry::stops::StationStop::by: alloc::string::String
 pub ai6::directorates::registry::stops::StationStop::reason: alloc::string::String
 pub ai6::directorates::registry::stops::StationStop::station: alloc::string::String
-pub ai6::directorates::registry::stops::StationStop::until: f64
+pub ai6::directorates::registry::stops::StationStop::until: core::option::Option<f64>
 impl ai6::directorates::registry::stops::StationStop
-pub fn ai6::directorates::registry::stops::StationStop::new(impl core::convert::Into<alloc::string::String>, f64, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
+pub fn ai6::directorates::registry::stops::StationStop::in_force(&self, f64) -> bool
+pub fn ai6::directorates::registry::stops::StationStop::new(impl core::convert::Into<alloc::string::String>, core::option::Option<f64>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
 impl core::convert::From<ai6::directorates::registry::stops::StationStop> for ai6::wire::StationStopped
 pub fn ai6::wire::StationStopped::from(ai6::directorates::registry::stops::StationStop) -> Self
 pub trait ai6::directorates::registry::stops::StationStopStore
 pub fn ai6::directorates::registry::stops::StationStopStore::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::stops::StationStopStore::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::stops::StationStopStore::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::stops::StationStopStore::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::stops::StationStopStore::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::store::FileRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::store::FileRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
-pub fn ai6::directorates::registry::stops::check_call(&str, core::time::Duration, &str, &str, &ai6::directorates::registry::limits::StationLimits) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::stops::audit_target(&str, core::option::Option<core::time::Duration>, &str) -> alloc::string::String
+pub fn ai6::directorates::registry::stops::check_call(&str, core::option::Option<core::time::Duration>, &str, &str, &ai6::directorates::registry::limits::StationLimits) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::stops::ends_with(core::option::Option<f64>, f64, core::time::Duration) -> bool
 pub mod ai6::directorates::registry::store
 #[non_exhaustive] pub enum ai6::directorates::registry::store::LeaseRecovery
@@ -14272,7 +14272,7 @@ impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates:
 pub fn ai6::directorates::registry::store::FileRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::store::FileRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::store::FileRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::store::AccessTokenStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::asked_ttl(&self, &str) -> core::io::error::Result<core::option::Option<core::time::Duration>>
 pub fn ai6::directorates::registry::store::FileRegistry::extend_access_token(&self, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
@@ -16510,7 +16510,6 @@ impl core::default::Default for ai6::station::limits::HarnessLimits
 pub fn ai6::station::limits::HarnessLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::HeadOfStationLimits
 pub ai6::station::limits::HeadOfStationLimits::audit_target_bytes: ai6_api::limit::Limit
-pub ai6::station::limits::HeadOfStationLimits::dark_window: ai6::bounds::Seconds
 pub ai6::station::limits::HeadOfStationLimits::listed_changes: ai6_api::limit::Limit
 pub ai6::station::limits::HeadOfStationLimits::reason_bytes: ai6_api::limit::Limit
 pub ai6::station::limits::HeadOfStationLimits::survey_entries: ai6_api::limit::Limit
@@ -16969,7 +16968,6 @@ pub fn ai6::station::limits::HarnessLimitsSetters::mcp_tools_timeout(self, impl 
 pub fn ai6::station::limits::HarnessLimitsSetters::os_env(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub trait ai6::station::limits::HeadOfStationLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::HeadOfStationLimits> + core::marker::Sized
 pub fn ai6::station::limits::HeadOfStationLimitsSetters::audit_target_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
-pub fn ai6::station::limits::HeadOfStationLimitsSetters::dark_window(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::HeadOfStationLimitsSetters::listed_changes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::HeadOfStationLimitsSetters::reason_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::HeadOfStationLimitsSetters::survey_entries(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
@@ -20693,7 +20691,7 @@ pub struct ai6::wire::StationStopped
 pub ai6::wire::StationStopped::at: f64
 pub ai6::wire::StationStopped::by: alloc::string::String
 pub ai6::wire::StationStopped::reason: alloc::string::String
-pub ai6::wire::StationStopped::until: f64
+pub ai6::wire::StationStopped::until: core::option::Option<f64>
 impl ai6::wire::StationStopped
 pub fn ai6::wire::StationStopped::line(&self) -> alloc::string::String
 impl core::convert::From<ai6::directorates::registry::stops::StationStop> for ai6::wire::StationStopped
@@ -24015,7 +24013,7 @@ impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates:
 pub fn ai6::directorates::registry::store::FileRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::store::FileRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::store::FileRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::store::AccessTokenStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::asked_ttl(&self, &str) -> core::io::error::Result<core::option::Option<core::time::Duration>>
 pub fn ai6::directorates::registry::store::FileRegistry::extend_access_token(&self, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
@@ -26705,7 +26703,7 @@ impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates:
 pub fn ai6::directorates::registry::sql::SqlRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::store::AccessTokenStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::asked_ttl(&self, &str) -> core::io::error::Result<core::option::Option<core::time::Duration>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::extend_access_token(&self, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
@@ -26915,6 +26913,7 @@ pub ai6::StationFacts::healthy: bool
 pub ai6::StationFacts::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::StationFacts::limits: ai6::directorates::m::placement::ResourceLimits
 pub ai6::StationFacts::load: usize
+pub ai6::StationFacts::off: core::option::Option<alloc::string::String>
 pub ai6::StationFacts::resources: core::option::Option<ai6::directorates::m::placement::Resources>
 pub ai6::StationFacts::roles: alloc::vec::Vec<alloc::string::String>
 pub ai6::StationFacts::running: usize
@@ -26924,6 +26923,7 @@ pub ai6::StationFacts::theaters: alloc::vec::Vec<ai6::directorates::m::theaters:
 impl ai6::directorates::m::placement::StationFacts
 pub fn ai6::directorates::m::placement::StationFacts::from_record(&ai6::directorates::registry::store::StationRecord, f64, core::time::Duration, usize) -> Self
 pub fn ai6::directorates::m::placement::StationFacts::occupied(&self) -> usize
+pub fn ai6::directorates::m::placement::StationFacts::with_stops(self, &[ai6::directorates::registry::stops::StationStop]) -> Self
 #[non_exhaustive] pub struct ai6::StationFinding
 pub ai6::StationFinding::kind: ai6::directorates::registry::logbook::StationFindingKind
 pub ai6::StationFinding::severity: ai6::directorates::registry::logbook::Severity
@@ -26937,9 +26937,7 @@ pub ai6::StationLimits::record_bytes: ai6_api::limit::Limit
 pub ai6::StationLimits::records: ai6_api::limit::Limit
 pub ai6::StationLimits::settings_bytes: ai6_api::limit::Limit
 pub ai6::StationLimits::stop_keeps_work: ai6::bounds::TimeLimit
-pub ai6::StationLimits::stop_longest: ai6::bounds::Seconds
 pub ai6::StationLimits::stop_text_bytes: ai6_api::limit::Limit
-pub ai6::StationLimits::stop_usual: ai6::bounds::Seconds
 pub ai6::StationLimits::verifying_gone_after: ai6::bounds::TimeLimit
 pub ai6::StationLimits::verifying_report_after: ai6::bounds::TimeLimit
 impl core::default::Default for ai6::directorates::registry::limits::StationLimits
@@ -27059,9 +27057,10 @@ pub ai6::StationStop::at: f64
 pub ai6::StationStop::by: alloc::string::String
 pub ai6::StationStop::reason: alloc::string::String
 pub ai6::StationStop::station: alloc::string::String
-pub ai6::StationStop::until: f64
+pub ai6::StationStop::until: core::option::Option<f64>
 impl ai6::directorates::registry::stops::StationStop
-pub fn ai6::directorates::registry::stops::StationStop::new(impl core::convert::Into<alloc::string::String>, f64, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
+pub fn ai6::directorates::registry::stops::StationStop::in_force(&self, f64) -> bool
+pub fn ai6::directorates::registry::stops::StationStop::new(impl core::convert::Into<alloc::string::String>, core::option::Option<f64>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
 impl core::convert::From<ai6::directorates::registry::stops::StationStop> for ai6::wire::StationStopped
 pub fn ai6::wire::StationStopped::from(ai6::directorates::registry::stops::StationStop) -> Self
 pub struct ai6::Steer
@@ -28958,17 +28957,17 @@ pub trait ai6::StationStopStore
 pub fn ai6::StationStopStore::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::StationStopStore::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::StationStopStore::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::StationStopStore::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::StationStopStore::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::store::FileRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
 pub fn ai6::directorates::registry::store::FileRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
-pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::option::Option<core::time::Duration>, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 pub trait ai6::StationStore
 pub fn ai6::StationStore::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::StationStore::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>

@@ -362,10 +362,8 @@ it.
 | `settings_bytes` | 4 KiB | **Largest Station settings record.** Bytes of a Station's settings record. |
 | `mission_capacity` | 1,024 | **Most Missions a Station may run at once.** Missions a Station's settings may let it run at once. |
 | `gone_dark_after` | 180 | **A Station goes dark after.** Seconds after its last check-in that a Station counts as dark. |
-| `stop_usual` | 900 | **A Station is stopped on purpose for.** Seconds a Station is marked stopped on purpose for when the person or the deploy names no time. Nobody is woken for its silence until then. |
-| `stop_longest` | 7,200 | **Longest a Station may be stopped on purpose.** The longest a Station may be marked stopped on purpose. A call for more is refused naming this limit: the mark hides a Station's silence, so its length is bounded. |
-| `stop_keeps_work` | 900 | **A stopped Station keeps its Missions for.** Seconds after its lease lapsed that a Mission stays with a Station stopped on purpose. Past them another Station that could do the work takes it over, as when a Station is lost; a Mission no other Station could take stays until the mark ends. `none` keeps every Mission for as long as the mark lasts. |
-| `stop_text_bytes` | 512 | **Longest reason for a Station's stop.** Bytes of the reason, and of the name of who set it, in a Station's stop mark. |
+| `stop_keeps_work` | 900 | **A Station that is off keeps its Missions for.** Seconds after its lease lapsed that a Mission stays with a Station that is off. Past them another Station that could do the work takes it over, as when a Station is lost; a Mission no other Station could take stays until the Station is on. `none` keeps every Mission for as long as the Station is off. |
+| `stop_text_bytes` | 512 | **Longest reason a Station is off.** Bytes of the reason a Station is off, and of the name of who turned it off. |
 | `verifying_gone_after` | 21,600 | **A verifying Mission's Station is gone after.** Seconds after its last check-in that a Station which holds a verifying Mission counts as gone for it: the Headquarters Station then files a Report for a person. The Mission is never failed by it; `none` never reports one, and a Station counts only once it is dark as well. |
 | `verifying_report_after` | 86,400 (a day) | **A Mission verifying too long is reported after.** Seconds a Mission may stay verifying, on any Station, before the Headquarters Station files a Report for a person naming it, since when, its Operation's charge's last turn and that charge's Agent. The Mission is never failed by it; `none` never reports one. |
 <!-- schema:record.registry.limits.stations:end -->
@@ -1496,7 +1494,6 @@ a Run. `unpinned = true` is reported, named each time such an overlay is issued.
 | `survey_entries` | 500,000 | **Directory entries one survey walks.** Directory entries one survey of a safe house walks before it reports a partial size. |
 | `reason_bytes` | 2,000 | **Longest reason for a safe house deletion.** Bytes of the reason the charge gives when it asks to delete a safe house; longer is cut. |
 | `audit_target_bytes` | 500 | **Longest provisioning audit target.** Bytes of what a provisioning audit record names; longer is cut. At most 512 when written: the Registry keeps no more of one, whatever an older record says here. |
-| `dark_window` | 86,400 (a day) | **How far back a dark Station is looked for.** Seconds back from now in which a Station that checked in and has not since is reported gone dark by M's charge, more than 0. |
 <!-- schema:record.station.head_of_station:end -->
 
 `[charges]`: what a charge's logbook keeps of a turn ([Charges](charges.md)).

@@ -20,6 +20,7 @@ import '../widgets/oo_entity_hub.dart';
 import 'station_health.dart';
 import 'station_host.dart';
 import 'station_pairing.dart';
+import 'station_switch.dart';
 import '../widgets/oo_inline.dart';
 import '../wire/vocabularies.dart';
 import '../widgets/oo_phone.dart';
@@ -467,6 +468,12 @@ class _OverviewTab extends StatelessWidget {
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
     children: [
+      StationSwitch(
+        key: ValueKey(station.stationId),
+        board: board,
+        station: station,
+      ),
+      const SizedBox(height: 12),
       StationCard(
         station: station,
         board: board,

@@ -24,8 +24,8 @@ final _states =
         color: (t) => t.warning,
       ),
       'st-c': (
-        word: 'Stopped on purpose',
-        icon: Icons.stop_circle_outlined,
+        word: 'Off',
+        icon: Icons.power_settings_new,
         color: (t) => t.muted,
       ),
       'st-d': (word: 'Dark', icon: Icons.link_off, color: (t) => t.danger),
@@ -50,7 +50,7 @@ StationSummary _station(String id) => StationSummary(
         ]
       : const [],
   stopped: id == 'st-c'
-      ? const StationStopped(until: 2e9, reason: 'deploy', by: 'alice')
+      ? const StationStopped(reason: 'deploy', by: 'alice', at: 1.9e9)
       : null,
   theaters: id == 'st-a'
       ? const [

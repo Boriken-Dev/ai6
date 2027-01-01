@@ -290,7 +290,7 @@ pub(super) fn schedule_intake_once(state: &DaemonState) -> bool {
             if lease.station() != station && recovery::settle_ended_run(state, &lease).is_some() {
                 continue;
             }
-            // Not recovered or declared lost for the silence of a stop on purpose: the lease stays
+            // Not recovered or declared lost for the silence of a Station that is off: the lease stays
             // as it is, lapsed and that Station's.
             if stopped.keeps(state, &lease) {
                 continue;

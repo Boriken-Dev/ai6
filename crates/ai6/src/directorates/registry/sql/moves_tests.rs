@@ -1031,7 +1031,7 @@ pub(super) fn text(location: &str, sql: &str) -> String {
         .unwrap()
 }
 
-/// The Stations stopped on purpose are kept in a table no family moves: a database of schema 4 may
+/// The Stations that are off are kept in a table no family moves: a database of schema 4 may
 /// hold it already, and the move and the way back leave it and its rows as they are.
 #[test]
 fn a_station_stopped_on_purpose_stays_so_over_the_move_and_the_way_back() {
@@ -1039,7 +1039,7 @@ fn a_station_stopped_on_purpose_stays_so_over_the_move_and_the_way_back() {
         let length = Duration::from_secs(600);
         let registry = SqlRegistry::open(location).unwrap();
         let first = registry
-            .stop_station("station-a", length, "a deploy", "m")
+            .stop_station("station-a", Some(length), "a deploy", "m")
             .unwrap();
         drop(registry);
         make_version_4(location);
@@ -1049,7 +1049,7 @@ fn a_station_stopped_on_purpose_stays_so_over_the_move_and_the_way_back() {
             std::slice::from_ref(&first)
         );
         let second = registry
-            .stop_station("station-b", length, "a new disk", "m")
+            .stop_station("station-b", Some(length), "a new disk", "m")
             .unwrap();
         drop(registry);
         SqlOptions::default().move_back(location).unwrap();
@@ -1085,7 +1085,7 @@ fn a_database_of_schema_4_without_the_stops_gets_their_table_with_the_move() {
         let registry = SqlRegistry::open(location).unwrap();
         assert!(registry.station_stops().unwrap().is_empty());
         registry
-            .stop_station("station-a", Duration::from_secs(600), "a deploy", "m")
+            .stop_station("station-a", Some(Duration::from_secs(600)), "a deploy", "m")
             .unwrap();
         assert!(registry.station_stop("station-a").unwrap().is_some());
         drop(registry);

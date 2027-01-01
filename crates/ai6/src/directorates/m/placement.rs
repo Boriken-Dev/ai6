@@ -30,6 +30,7 @@ use crate::directorates::m::theaters::{
 };
 use crate::directorates::q::pool_pick;
 use crate::directorates::q::transport::Capabilities;
+use crate::directorates::registry::stops::StationStop;
 use crate::directorates::registry::store::StationRecord;
 use crate::station::limits::AccountLimits;
 use crate::wire::times::moment;
@@ -427,9 +428,23 @@ pub struct StationFacts {
     /// handler there): it takes no new Missions until it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charge_gap: Option<String>,
+    /// That a person or a deploy turned it off, since when, by whom and why: it takes no new
+    /// Missions until it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off: Option<String>,
 }
 
 impl StationFacts {
+    /// The facts with the Station off when `stops` holds its mark.
+    #[must_use]
+    pub fn with_stops(mut self, stops: &[StationStop]) -> Self {
+        self.off = stops
+            .iter()
+            .find(|stop| stop.station == self.station)
+            .map(|stop| crate::wire::StationStopped::from(stop.clone()).line());
+        self
+    }
+
     /// How many Missions it holds: its leases or its running Runs, whichever is more.
     pub fn occupied(&self) -> usize {
         self.load.max(self.running)
@@ -465,6 +480,7 @@ impl StationFacts {
                 .filter(|(_, until)| **until > now)
                 .map(|(key, _)| key.clone())
                 .collect(),
+            off: None,
             charge_gap: check_in
                 .charge_coverage
                 .iter()
@@ -897,6 +913,9 @@ fn station_rejection(
     if !station.roles.iter().any(|role| role == "execution") {
         return Some("it has no execution role".to_owned());
     }
+    if let Some(off) = &station.off {
+        return Some(format!("it is {off}"));
+    }
     if !station.healthy {
         return Some(format!(
             "it has not checked in for {} seconds (gone dark)",
@@ -1285,6 +1304,7 @@ mod tests {
             limits: ResourceLimits::default(),
             declined: Vec::new(),
             charge_gap: None,
+            off: None,
         }
     }
 
@@ -1421,7 +1441,24 @@ mod tests {
             .insert("gpu".to_owned(), "yes".to_owned());
         let mut ok = station("ok", 0);
         ok.labels.insert("gpu".to_owned(), "yes".to_owned());
-        let stations = [dark, control, full, none, no_checkout, gpu, ok];
+        // One that is off is refused for that, silent or checking in.
+        let stop = |name: &str, until| StationStop {
+            station: name.to_owned(),
+            until,
+            reason: "a new disk".to_owned(),
+            by: "alice".to_owned(),
+            at: 1_766_000_000.0,
+        };
+        let stops = [
+            stop("off", None),
+            stop("quiet", Some(1_766_000_600.0)),
+            stop("elsewhere", None),
+        ];
+        let off = station("off", 0).with_stops(&stops);
+        let mut quiet = station("quiet", 0).with_stops(&stops);
+        quiet.healthy = false;
+        ok = ok.with_stops(&stops);
+        let stations = [dark, control, full, none, no_checkout, gpu, off, quiet, ok];
         let placement = place(&policy, &PlacementRequest::default(), &stations);
 
         assert_eq!(
@@ -1435,6 +1472,14 @@ mod tests {
         assert_eq!(
             reasons(&placement, "dark"),
             ["it has not checked in for 90 seconds (gone dark)"]
+        );
+        assert_eq!(
+            reasons(&placement, "off"),
+            ["it is off since 2025-12-17T19:33:20Z, by alice: a new disk"]
+        );
+        assert_eq!(
+            reasons(&placement, "quiet"),
+            ["it is off until 2025-12-17T19:43:20Z, by alice: a new disk"]
         );
         assert_eq!(reasons(&placement, "control"), ["it has no execution role"]);
         assert_eq!(

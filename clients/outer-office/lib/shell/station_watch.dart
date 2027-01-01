@@ -380,7 +380,8 @@ class StationCard extends StatelessWidget {
         sign: Icon(health.icon, size: 18, color: health.color(tokens)),
         end: station.headquarters ? 'HQS' : null,
         wrong: [
-          if (health != StationHealth.online) health.word,
+          if (health != StationHealth.online && station.stopped == null)
+            health.word,
           if (silent != null && station.stopped == null)
             'No check-in for $silent s',
           ?station.stopped?.description,
@@ -390,7 +391,7 @@ class StationCard extends StatelessWidget {
           if (config?.needsRestart.isNotEmpty ?? false) 'Needs a restart',
         ].firstOrNull,
         tone: switch (health) {
-          StationHealth.stopped => ItemTone.muted,
+          StationHealth.off => ItemTone.muted,
           StationHealth.dark => ItemTone.danger,
           StationHealth.online || StationHealth.degraded => ItemTone.warning,
         },

@@ -1,11 +1,10 @@
-//! `PUT` and `DELETE /v1/user/stations/{station_id}/stopped`: a person or a deploy says a Station is
-//! stopped on purpose until a time, for a reason, and until then nobody is woken for its
-//! silence; or that it is not.
+//! `PUT` and `DELETE /v1/user/stations/{station_id}/stopped`: a person or a deploy turns a Station
+//! off, for a reason and for a time or until it is turned on, or turns it on. One that is off takes
+//! no new Mission, and nobody is woken for its silence.
 //!
-//! The mark hides a Station's silence, so it needs `station.configure` on the Station (the permission
-//! that already governs its configuration), is bounded by `[registry.limits.stations]
-//! stop_longest`, and is audited before it is set or ended (`station.stop`, `station.stop.clear`).
-//! It is shown on the board wherever the Station is.
+//! It needs `station.configure` on the Station (the permission that already governs its
+//! configuration) and is audited before it is done (`station.stop`, `station.stop.clear`). The board
+//! shows it wherever the Station is.
 
 use std::io;
 use std::time::Duration;
@@ -18,10 +17,10 @@ use uuid::Uuid;
 
 use super::*;
 
-/// `PUT /v1/user/stations/{station_id}/stopped`: marks the Station stopped on purpose for
-/// `seconds` (`stop_usual` when absent), replacing its mark. 200 with the mark; 404 for a Station
-/// the Registry does not know; 422 for a time past `stop_longest` (naming the limit), a time of
-/// nothing, or a reason that is empty or too long.
+/// `PUT /v1/user/stations/{station_id}/stopped`: turns the Station off for `seconds`, or until it
+/// is turned on when absent, in place of what was said before. 200 with what was kept; 404 for a
+/// Station the Registry does not know; 422 for a time of nothing or a reason that is empty or too
+/// long.
 pub(crate) async fn stop(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -41,9 +40,7 @@ pub(crate) async fn stop(
     let at = unix_timestamp()?;
     let outcome = tokio::task::spawn_blocking(move || -> io::Result<Stopped> {
         let limits = registry.limits();
-        let length = request
-            .seconds
-            .map_or(limits.stations.stop_usual.0, Duration::from_secs);
+        let length = request.seconds.map(Duration::from_secs);
         if !registry
             .stations(Duration::MAX)?
             .iter()
@@ -61,18 +58,17 @@ pub(crate) async fn stop(
         ) {
             return Ok(Stopped::Refused(error.to_string()));
         }
-        // An audit entry's target is bounded (512 bytes, a Station ID included).
-        let mut reason = request.reason.trim().to_owned();
-        while reason.len() > 300 {
-            reason.pop();
-        }
         registry.record_audit(&ai6::AuditRecord {
             id: Uuid::new_v4().to_string(),
             actor: by.clone(),
             action: "station.stop".to_owned(),
             operation: String::new(),
             resource: Some(format!("station:{station_id}")),
-            target: format!("{station_id} for {}s: {reason}", length.as_secs()),
+            target: ai6::directorates::registry::stops::audit_target(
+                &station_id,
+                length,
+                &request.reason,
+            ),
             at,
         })?;
         match registry.stop_station(&station_id, length, &request.reason, &by) {
@@ -93,8 +89,8 @@ pub(crate) async fn stop(
     }
 }
 
-/// `DELETE /v1/user/stations/{station_id}/stopped`: ends the Station's mark. 200 with the mark
-/// that ended; 404 when the Station has none in force.
+/// `DELETE /v1/user/stations/{station_id}/stopped`: turns the Station on. 200 with what was said
+/// when it was turned off; 404 for one that is on.
 pub(crate) async fn resume(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -208,7 +204,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_station_is_marked_shown_on_the_board_audited_and_ended() {
+    async fn a_station_is_turned_off_shown_on_the_board_audited_and_turned_on() {
         let served = served_with_roster(ROLES, None).await;
         let set = send(
             &served,
@@ -220,7 +216,7 @@ mod tests {
         .await;
         assert_eq!(set.status(), StatusCode::OK);
         let stopped: ai6::wire::StationStopped = set.json().await.unwrap();
-        assert!((stopped.until - stopped.at - 600.0).abs() < 0.01);
+        assert!((stopped.until.unwrap() - stopped.at - 600.0).abs() < 0.01);
         assert_eq!(stopped.reason, "deploy 20261224a");
 
         // Everyone who sees the Station sees why it is quiet, the viewer too.
@@ -243,8 +239,8 @@ mod tests {
         assert_eq!(audits[0].resource.as_deref(), Some("station:worker"));
         assert!(audits[0].target.contains("600s"), "{}", audits[0].target);
 
-        // No time named takes the usual one.
-        let usual = send(
+        // With no time named it is off until it is turned on.
+        let open = send(
             &served,
             &served.operator,
             Method::PUT,
@@ -252,9 +248,9 @@ mod tests {
             Some(json!({"reason": "again"})),
         )
         .await;
-        let usual: ai6::wire::StationStopped = usual.json().await.unwrap();
-        let first = served.registry.limits().stations.stop_usual.0.as_secs_f64();
-        assert!((usual.until - usual.at - first).abs() < 0.01);
+        let open: ai6::wire::StationStopped = open.json().await.unwrap();
+        assert_eq!(open.until, None);
+        assert!(open.line().starts_with("off since "), "{}", open.line());
 
         assert_eq!(
             send(&served, &served.operator, Method::DELETE, "worker", None)
@@ -280,20 +276,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_time_past_the_longest_is_refused_naming_the_limit_and_sets_and_audits_nothing() {
+    async fn a_time_of_nothing_or_no_reason_is_refused_and_sets_and_audits_nothing() {
         let served = served_with_roster(ROLES, None).await;
-        let longest = served.registry.limits().stations.stop_longest.0.as_secs();
         let refused = send(
             &served,
             &served.operator,
             Method::PUT,
             "worker",
-            Some(json!({"seconds": longest + 1, "reason": "too long"})),
+            Some(json!({"seconds": 0, "reason": "no time"})),
         )
         .await;
         assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let body = refused.text().await.unwrap();
-        assert!(body.contains("stop_longest"), "{body}");
         assert!(served.registry.station_stops().unwrap().is_empty());
         assert!(audited(&served, "station.stop").is_empty());
         let empty = send(
@@ -305,6 +298,8 @@ mod tests {
         )
         .await;
         assert_eq!(empty.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(served.registry.station_stops().unwrap().is_empty());
+        assert!(audited(&served, "station.stop").is_empty());
     }
 
     #[tokio::test]

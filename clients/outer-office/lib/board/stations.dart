@@ -256,6 +256,51 @@ extension MissionBoardBoardStations on MissionBoard {
     '/v1/user/stations/${Uri.encodeComponent(stationId)}/host$tail',
   );
 
+  /// Turns [stationId] off for [time], or until it is turned on.
+  Future<void> turnStationOff(
+    String stationId, {
+    required String reason,
+    Duration? time,
+  }) =>
+      _turnStation(stationId, {'reason': reason, 'seconds': ?time?.inSeconds});
+
+  Future<void> turnStationOn(String stationId) => _turnStation(stationId, null);
+
+  Future<void> _turnStation(String stationId, Map<String, Object?>? off) async {
+    final token = accessToken;
+    if (demo || token == null) {
+      throw StateError('Sign in before turning a Station off or on.');
+    }
+    final request =
+        http.Request(
+            off == null ? 'DELETE' : 'PUT',
+            apiOrigin.resolve(
+              '/v1/user/stations/${Uri.encodeComponent(stationId)}/stopped',
+            ),
+          )
+          ..headers['authorization'] = 'Bearer $token'
+          ..headers['content-type'] = 'application/json'
+          ..body = off == null ? '' : jsonEncode(off);
+    final response = await http.Response.fromStream(
+      await _client.send(request),
+    );
+    // One that is on already is what was asked for.
+    if (response.statusCode == 200 ||
+        off == null && response.statusCode == 404) {
+      return;
+    }
+    final said = response.body.trim();
+    throw GatewayRefused(
+      response.statusCode,
+      _pairingErrorMessage(
+        response,
+        said.isEmpty || said.startsWith('{')
+            ? 'The gateway refused that'
+            : said,
+      ),
+    );
+  }
+
   /// Asks Headquarters to ask [stationId]'s host: [what] is `status`, `logs` or `repair`. The
   /// answer is what the host did, the request a person decides when the repair profile holds the
   /// verb, or the profile's refusal.

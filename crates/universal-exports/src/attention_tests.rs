@@ -1462,7 +1462,7 @@ async fn an_operation_no_station_lists_is_not_read_and_leaves_no_gap() {
     assert_eq!(summary["complete"], true, "{summary}");
 }
 
-/// An Operation whose only Station has been silent for days, and is stopped on purpose, is still
+/// An Operation whose only Station has been silent for days, and is off, is still
 /// looked at: what waits there for a person's decision stays on the list.
 #[tokio::test]
 async fn what_waits_in_an_operation_whose_station_is_silent_stays_on_the_list() {
@@ -1488,7 +1488,7 @@ async fn what_waits_in_an_operation_whose_station_is_silent_stays_on_the_list() 
             fixture
                 .served
                 .registry
-                .stop_station("worker", hour, "disk swap", "alice")
+                .stop_station("worker", Some(hour), "disk swap", "alice")
                 .unwrap();
         }
         let summary = fixture.summary(&fixture.served.operator).await;

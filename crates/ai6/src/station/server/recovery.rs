@@ -1070,6 +1070,10 @@ fn adoption_choice(
         .intake
         .stations(Duration::MAX)
         .map_err(|error| error.to_string())?;
+    let stops = state
+        .intake
+        .station_stops()
+        .map_err(|error| error.to_string())?;
     let leases = state.intake.leases().unwrap_or_default();
     let now = unix_now();
     let facts: Vec<StationFacts> = stations
@@ -1082,6 +1086,7 @@ fn adoption_choice(
                 state.intake.limits().stations.gone_dark_after.0,
                 load,
             )
+            .with_stops(&stops)
         })
         .collect();
     let request = PlacementRequest {
@@ -1227,8 +1232,8 @@ pub(super) fn report_gone_verifying(state: &DaemonState) {
         return;
     };
     let now = unix_now();
-    // A Station stopped on purpose is not gone until its mark ends; then the silence counts as it
-    // always did, from its last check-in.
+    // A Station that is off is not gone until it is on; then the silence counts as it always did,
+    // from its last check-in.
     let stopped = super::stopped::Stopped::read(state);
     let gone: BTreeMap<&str, f64> = stations
         .iter()

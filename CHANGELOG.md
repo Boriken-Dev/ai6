@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **A Station is on or off.** `ai6ctl stations off STATION --reason "..."` turns one off until `ai6ctl stations on STATION`, or for
+  a time with `--for 15m`; so does the switch on the Station's page in Outer Office; `ai6 registry station-off` and `station-on` do it on a host while the gateway is down. A Station that is
+  off takes no new Mission and nobody is woken for its silence. One that is on and silent is down however long ago it was last heard
+  from, and M is told. This replaces `stations stopping` and `resuming`, which could mark a Station for two hours at most, and the
+  settings `stop_usual`, `stop_longest` and `[head_of_station] dark_window`.
 - **Sign in to Grok from Outer Office and `ai6ctl pools login`,** as to Claude Code and Codex: AI6 keeps the login, renews it and
   gives it to every Station that may hold it.
 - **Sign in again to any account AI6 can sign in to,** from its menu and from its **Edit** dialog, which says why where it cannot be

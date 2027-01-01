@@ -8,6 +8,7 @@
 //! a setting of the charge, with no floor, and `none` turns it off.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -660,11 +661,8 @@ fn charges_not_kept(
         return Vec::new();
     };
     let current = state.current();
-    // The Stations heard from within the dark window, and the age that makes one dark.
-    let known = state
-        .intake
-        .stations(state.station.limits().head_of_station.dark_window.0)
-        .unwrap_or_default();
+    // Every Station known, and the age that makes one dark.
+    let known = state.intake.stations(Duration::MAX).unwrap_or_default();
     let dark_after = state
         .intake
         .limits()
@@ -694,8 +692,8 @@ fn charges_not_kept(
             }
         }
     }
-    // A lease that lapsed and a wake that was missed while a Station is stopped on purpose are the
-    // stop, not a fault to wake M for, until its mark ends.
+    // A lease that lapsed and a wake that was missed while a Station is off are that, not a fault
+    // to wake M for, until it is on.
     let stopped = crate::station::server::stopped::Stopped::read(state);
     let mut stuck = Vec::new();
     for record in records
@@ -792,7 +790,10 @@ fn charges_not_kept(
         }
     }
     // A Station with no charge, or one whose Agent it cannot start.
-    for record in &known {
+    for record in known
+        .iter()
+        .filter(|record| stopped.mark(record.station()).is_none())
+    {
         let scope = format!("station:{}", record.station());
         let dark = dark_for(record.station())
             .map(|secs| format!("; the Station is dark, last seen {secs}s ago"))

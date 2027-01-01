@@ -878,7 +878,7 @@ async fn a_verifying_mission_on_a_station_stopped_on_purpose_is_not_reported_unt
     };
     state
         .intake
-        .stop_station("away", Duration::from_secs(600), "deploy", "alice")
+        .stop_station("away", Some(Duration::from_secs(600)), "deploy", "alice")
         .unwrap();
     schedule_intake_once(&state);
     assert_eq!(
@@ -910,7 +910,7 @@ async fn a_lapsed_lease_of_a_station_stopped_on_purpose_is_not_recovered_until_t
     std::thread::sleep(Duration::from_millis(20));
     state
         .intake
-        .stop_station("away", Duration::from_secs(600), "deploy", "alice")
+        .stop_station("away", Some(Duration::from_secs(600)), "deploy", "alice")
         .unwrap();
     schedule_intake_once(&state);
     let held = state.intake.filed_brief(&key).unwrap().unwrap();
@@ -947,7 +947,7 @@ async fn a_lapsed_lease_of_a_station_stopped_on_purpose_is_not_recovered_until_t
         .store(true, std::sync::atomic::Ordering::Release);
 }
 
-/// A book whose Registry keeps the Missions of a Station stopped on purpose for `keep`, and a Mission
+/// A book whose Registry keeps the Missions of a Station that is off for `keep`, and a Mission
 /// that the marked Station `away` left behind with every lease lapsed.
 fn left_by_a_stopped_station(
     root: &Path,
@@ -974,7 +974,7 @@ fn left_by_a_stopped_station(
         .unwrap();
     state
         .intake
-        .stop_station("away", Duration::from_secs(600), "deploy", "alice")
+        .stop_station("away", Some(Duration::from_secs(600)), "deploy", "alice")
         .unwrap();
     std::thread::sleep(Duration::from_millis(20));
     (state, key)
@@ -1055,7 +1055,7 @@ async fn a_station_back_from_a_stop_renews_its_leases_before_its_check_in_ends_t
         .intake
         .stop_station(
             &state.station_id,
-            Duration::from_secs(600),
+            Some(Duration::from_secs(600)),
             "deploy",
             "alice",
         )

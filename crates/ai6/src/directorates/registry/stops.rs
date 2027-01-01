@@ -1,11 +1,11 @@
-//! A Station stopped on purpose: a person or a deploy says "this Station is stopped until ...,
-//! because ...", and until then nobody is woken for its silence.
+//! A Station is on unless a person or a deploy turned it off. One that is on and silent is down,
+//! and is repaired; one that is off takes no new Mission, and nobody is woken for its silence.
 //!
-//! One mark for each Station; a later one replaces it. It ends by itself at its time, or when the
-//! Station checks in again after it was silent ([`ends_with`]); a check-in just after the call,
-//! from a Station that had not been silent, does not end it. Every time is the Registry's own
-//! clock. The mark hides a Station's silence, so its length is bounded by `[registry.limits.stations]
-//! stop_longest` and what it hides is always shown where the Station is.
+//! One mark for each Station that is off; a later one replaces it. Without a time it holds until
+//! the Station is turned on again, whatever the Station does. With one it ends by itself at that
+//! time, or when the Station checks in again after it was silent ([`ends_with`]); a check-in just
+//! after the call, from a Station that had not been silent, does not end it. Every time is the
+//! Registry's own clock.
 //!
 //! The file Registry keeps one file for each Station in `stops/`, named by the digest of its ID.
 
@@ -20,16 +20,18 @@ use super::limits::StationLimits;
 use super::newer::{self, Kind};
 use super::store::{FileRegistry, hex_digest, invalid_data, unix_time, validate_station_id};
 
-/// The mark on one Station: stopped on purpose until `until`.
+/// The mark on one Station that is off.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StationStop {
     /// The Station.
     pub station: String,
-    /// When the mark ends, as Unix seconds of the Registry's clock.
-    pub until: f64,
-    /// Why it is stopped.
+    /// When the mark ends, as Unix seconds of the Registry's clock; `None` until the Station is
+    /// turned on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<f64>,
+    /// Why it is off.
     pub reason: String,
     /// Who set it: a person, or the deploy's principal.
     pub by: String,
@@ -41,7 +43,7 @@ impl StationStop {
     /// A mark, as the Registry keeps one.
     pub fn new(
         station: impl Into<String>,
-        until: f64,
+        until: Option<f64>,
         reason: impl Into<String>,
         by: impl Into<String>,
         at: f64,
@@ -54,6 +56,12 @@ impl StationStop {
             at,
         }
     }
+
+    /// Whether the mark holds at `now`.
+    #[must_use]
+    pub fn in_force(&self, now: f64) -> bool {
+        self.until.is_none_or(|until| until > now)
+    }
 }
 
 /// Checks what a call for a mark names against the limits.
@@ -61,10 +69,10 @@ impl StationStop {
 /// # Errors
 ///
 /// `InvalidInput` for a Station ID that is none, an empty or oversized reason or name, a control
-/// character in one, or a `length` of nothing or past `stop_longest`, naming the limit.
+/// character in one, or a `length` of nothing.
 pub fn check_call(
     station: &str,
-    length: Duration,
+    length: Option<Duration>,
     reason: &str,
     by: &str,
     limits: &StationLimits,
@@ -77,52 +85,57 @@ pub fn check_call(
             || !limits.stop_text_bytes.allows(text.len())
         {
             return Err(refused(format!(
-                "a Station's stop needs a {what} of at most {} bytes, with no control character \
+                "turning a Station off needs a {what} of at most {} bytes, with no control character \
                  ([registry.limits.stations] stop_text_bytes)",
                 limits.stop_text_bytes
             )));
         }
     }
-    if length.is_zero() {
+    if length.is_some_and(|length| length.is_zero()) {
         return Err(refused(
-            "a Station's stop needs a time above nothing".to_owned(),
+            "a Station is turned off for a time above nothing, or for none: until it is turned on"
+                .to_owned(),
         ));
-    }
-    if length > limits.stop_longest.0 {
-        return Err(refused(format!(
-            "a Station may be stopped on purpose for at most {} seconds \
-             ([registry.limits.stations] stop_longest); {} were asked",
-            limits.stop_longest.0.as_secs(),
-            length.as_secs()
-        )));
     }
     Ok(())
 }
 
-/// Whether a check-in at `now` ends a mark: the Station had no earlier check-in, or its last was
-/// older than `dark_after`. A Station that checked in just after the call was never silent.
+/// Whether a Station that checks in at `now` was silent: it had no earlier check-in, or its last was
+/// older than `dark_after`.
 pub fn ends_with(previous_seen: Option<f64>, now: f64, dark_after: Duration) -> bool {
     previous_seen.is_none_or(|seen| now - seen > dark_after.as_secs_f64())
 }
 
-/// Stations stopped on purpose.
+/// What the audit log says of turning `station` off: for how long and why, the reason cut to fit an
+/// entry's 512 bytes.
+pub fn audit_target(station: &str, length: Option<Duration>, reason: &str) -> String {
+    let mut reason = reason.trim().to_owned();
+    while reason.len() > 300 {
+        reason.pop();
+    }
+    match length {
+        Some(length) => format!("{station} for {}s: {reason}", length.as_secs()),
+        None => format!("{station} until it is turned on: {reason}"),
+    }
+}
+
+/// Stations that are off.
 pub trait StationStopStore {
-    /// Marks `station` stopped on purpose for `length` from the Registry's clock, replacing the
-    /// mark it had, and answers what was kept.
+    /// Turns `station` off for `length` from the Registry's clock, or with `None` until it is
+    /// turned on, replacing the mark it had, and answers what was kept.
     ///
     /// # Errors
     ///
-    /// `InvalidInput` for what [`check_call`] refuses, a `length` past
-    /// `[registry.limits.stations] stop_longest` included; I/O errors otherwise.
+    /// `InvalidInput` for what [`check_call`] refuses; I/O errors otherwise.
     fn stop_station(
         &self,
         station: &str,
-        length: Duration,
+        length: Option<Duration>,
         reason: &str,
         by: &str,
     ) -> io::Result<StationStop>;
 
-    /// Ends `station`'s mark and answers it, when one was in force.
+    /// Turns `station` on, and answers the mark it had when one was in force.
     ///
     /// # Errors
     ///
@@ -176,11 +189,13 @@ impl FileRegistry {
         previous_seen: Option<f64>,
         now: f64,
     ) -> io::Result<()> {
-        if ends_with(
-            previous_seen,
-            now,
-            self.current_limits().stations.gone_dark_after.0,
-        ) {
+        let dark_after = self.current_limits().stations.gone_dark_after.0;
+        // One that does not read is over as soon as its Station is back.
+        if ends_with(previous_seen, now, dark_after)
+            && self
+                .stop_file(station)
+                .map_or(true, |stop| stop.is_some_and(|stop| stop.until.is_some()))
+        {
             self.remove_stop(station)?;
         }
         Ok(())
@@ -199,7 +214,7 @@ impl StationStopStore for FileRegistry {
     fn stop_station(
         &self,
         station: &str,
-        length: Duration,
+        length: Option<Duration>,
         reason: &str,
         by: &str,
     ) -> io::Result<StationStop> {
@@ -208,7 +223,7 @@ impl StationStopStore for FileRegistry {
         let now = unix_time()?;
         let stop = StationStop::new(
             station,
-            now + length.as_secs_f64(),
+            length.map(|length| now + length.as_secs_f64()),
             reason.trim(),
             by.trim(),
             now,
@@ -226,13 +241,13 @@ impl StationStopStore for FileRegistry {
         if found.is_some() {
             fs::remove_file(self.stop_path(station))?;
         }
-        Ok(found.filter(|stop| stop.until > now))
+        Ok(found.filter(|stop| stop.in_force(now)))
     }
 
     fn station_stop(&self, station: &str) -> io::Result<Option<StationStop>> {
         validate_station_id(station)?;
         let now = unix_time()?;
-        Ok(self.stop_file(station)?.filter(|stop| stop.until > now))
+        Ok(self.stop_file(station)?.filter(|stop| stop.in_force(now)))
     }
 
     fn station_stops(&self) -> io::Result<Vec<StationStop>> {
@@ -251,7 +266,7 @@ impl StationStopStore for FileRegistry {
                     &newer::key_of(&path),
                     bytes,
                 )?)
-            }) && stop.until > now
+            }) && stop.in_force(now)
             {
                 stops.push(stop);
             }
@@ -271,9 +286,10 @@ mod tests {
 
     backend_tests!(
         a_stop_is_kept_per_station_replaced_and_resumed,
-        a_stop_is_bounded_and_needs_a_reason_and_a_name,
+        a_stop_needs_a_reason_and_a_name_and_takes_any_time_or_none,
         a_stop_lapses_at_its_time,
-        a_check_in_after_silence_ends_the_stop_and_one_just_after_the_call_does_not
+        a_check_in_after_silence_ends_the_stop_and_one_just_after_the_call_does_not,
+        a_station_turned_off_without_a_time_stays_off_until_it_is_turned_on
     );
 
     const MINUTE: Duration = Duration::from_secs(60);
@@ -282,16 +298,16 @@ mod tests {
         let registry = store.handle();
         assert!(registry.station_stops().unwrap().is_empty());
         let first = registry
-            .stop_station("station-a", 5 * MINUTE, "deploy 1", "alice")
+            .stop_station("station-a", Some(5 * MINUTE), "deploy 1", "alice")
             .unwrap();
         registry
-            .stop_station("station-b", MINUTE, "disk swap", "bob")
+            .stop_station("station-b", Some(MINUTE), "disk swap", "bob")
             .unwrap();
-        assert!((first.until - first.at - 300.0).abs() < 0.001);
+        assert!((first.until.unwrap() - first.at - 300.0).abs() < 0.001);
         assert_eq!(registry.station_stop("station-a").unwrap(), Some(first));
         // A later one replaces it.
         let later = registry
-            .stop_station("station-a", 10 * MINUTE, "deploy 2", "carol")
+            .stop_station("station-a", Some(10 * MINUTE), "deploy 2", "carol")
             .unwrap();
         let stops = registry.station_stops().unwrap();
         assert_eq!(
@@ -312,22 +328,13 @@ mod tests {
         assert_eq!(registry.station_stop("station-b").unwrap(), None);
     }
 
-    fn a_stop_is_bounded_and_needs_a_reason_and_a_name(store: &dyn Store) {
+    fn a_stop_needs_a_reason_and_a_name_and_takes_any_time_or_none(store: &dyn Store) {
         let registry = store.handle();
-        let longest = registry.limits().stations.stop_longest.0;
-        let past = registry
-            .stop_station(
-                "station-a",
-                longest + Duration::from_secs(1),
-                "why",
-                "alice",
-            )
-            .unwrap_err();
-        assert_eq!(past.kind(), io::ErrorKind::InvalidInput);
-        assert!(past.to_string().contains("stop_longest"), "{past}");
-        registry
-            .stop_station("station-a", longest, "why", "alice")
+        let weeks = Duration::from_secs(90 * 86_400);
+        let kept = registry
+            .stop_station("station-a", Some(weeks), "why", "alice")
             .unwrap();
+        assert!((kept.until.unwrap() - kept.at - weeks.as_secs_f64()).abs() < 0.001);
         for (station, length, reason, by) in [
             ("station-a", MINUTE, "", "alice"),
             ("station-a", MINUTE, "why", " "),
@@ -336,7 +343,7 @@ mod tests {
             ("bad station", MINUTE, "why", "alice"),
         ] {
             let error = registry
-                .stop_station(station, length, reason, by)
+                .stop_station(station, Some(length), reason, by)
                 .unwrap_err();
             assert_eq!(
                 error.kind(),
@@ -354,7 +361,12 @@ mod tests {
     fn a_stop_lapses_at_its_time(store: &dyn Store) {
         let registry = store.handle();
         registry
-            .stop_station("station-a", Duration::from_millis(300), "short", "alice")
+            .stop_station(
+                "station-a",
+                Some(Duration::from_millis(300)),
+                "short",
+                "alice",
+            )
             .unwrap();
         assert!(registry.station_stop("station-a").unwrap().is_some());
         sleep(Duration::from_millis(900));
@@ -372,7 +384,7 @@ mod tests {
         let check_in = || CheckIn::default();
         registry.check_in("station-a", check_in()).unwrap();
         registry
-            .stop_station("station-a", 10 * MINUTE, "deploy", "alice")
+            .stop_station("station-a", Some(10 * MINUTE), "deploy", "alice")
             .unwrap();
         // The Station's last check-ins just after the call: it was not silent.
         registry.check_in("station-a", check_in()).unwrap();
@@ -387,9 +399,34 @@ mod tests {
         assert_eq!(registry.station_stop("station-a").unwrap(), None);
         // A Station never heard from has been silent.
         registry
-            .stop_station("station-c", 10 * MINUTE, "new", "alice")
+            .stop_station("station-c", Some(10 * MINUTE), "new", "alice")
             .unwrap();
         registry.check_in("station-c", check_in()).unwrap();
         assert_eq!(registry.station_stop("station-c").unwrap(), None);
+    }
+
+    fn a_station_turned_off_without_a_time_stays_off_until_it_is_turned_on(store: &dyn Store) {
+        let registry = store.handle();
+        let mut limits = (*registry.limits()).clone();
+        limits.stations.gone_dark_after = crate::bounds::Seconds(Duration::from_millis(600));
+        registry.set_limits(limits);
+        registry.check_in("station-a", CheckIn::default()).unwrap();
+        let off = registry
+            .stop_station("station-a", None, "a new disk", "alice")
+            .unwrap();
+        assert_eq!(off.until, None);
+        assert_eq!(
+            registry.station_stop("station-a").unwrap(),
+            Some(off.clone())
+        );
+        // It restarts while it is worked on: silent past the window, then back.
+        sleep(Duration::from_millis(900));
+        registry.check_in("station-a", CheckIn::default()).unwrap();
+        assert_eq!(
+            registry.station_stops().unwrap(),
+            std::slice::from_ref(&off)
+        );
+        assert_eq!(registry.resume_station("station-a").unwrap(), Some(off));
+        assert_eq!(registry.station_stop("station-a").unwrap(), None);
     }
 }

@@ -21,17 +21,31 @@ pub(super) fn exact(at: f64) -> io::Result<Timestamp> {
     rounded(at, 1_000_000_000)
 }
 
+/// The last second of the years kept.
+const LAST: i64 = 253_402_300_799;
+
 /// The end of something, as [`exact`]: one past the years kept is the last second of them, since
 /// neither comes.
 pub(super) fn end(at: f64) -> io::Result<Timestamp> {
-    const LAST: i64 = 253_402_300_799;
     #[expect(clippy::cast_precision_loss, reason = "exact: 38 bits")]
     let last = LAST as f64;
     if at.is_finite() && at > last {
-        return Timestamp::from_unix(LAST, 0)
-            .map_err(|_| invalid_data("a time is outside the years 0000 to 9999"));
+        return never();
     }
     exact(at)
+}
+
+/// The end of something that has none: the last second of the years kept.
+pub(super) fn never() -> io::Result<Timestamp> {
+    Timestamp::from_unix(LAST, 0)
+        .map_err(|_| invalid_data("a time is outside the years 0000 to 9999"))
+}
+
+/// The end a row keeps, in Unix seconds, or `None` for [`never`].
+pub(super) fn end_of(kept: Timestamp) -> Option<f64> {
+    never()
+        .is_ok_and(|never| kept != never)
+        .then(|| seconds(kept))
 }
 
 /// `at` to the nearest of `parts` of a second, a divisor of 1e9, a tie going to the even one.

@@ -216,6 +216,10 @@ pub(super) fn placement_of(
         .intake
         .stations(Duration::MAX)
         .map_err(|error| format!("the Registry's Stations could not be read: {error}"))?;
+    let stops = state
+        .intake
+        .station_stops()
+        .map_err(|error| format!("which Stations are off could not be read: {error}"))?;
     let now = unix_now();
     let stations: Vec<StationFacts> = records
         .iter()
@@ -226,7 +230,8 @@ pub(super) fn placement_of(
                 now,
                 state.intake.limits().stations.gone_dark_after.0,
                 load,
-            );
+            )
+            .with_stops(&stops);
             // This Station's own record is as fresh as its last give-back, not its last check-in.
             if record.station() == state.station_id {
                 facts.declined = health::declined_here(state, now).into_keys().collect();

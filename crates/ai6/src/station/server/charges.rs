@@ -51,6 +51,7 @@ pub(super) mod unowned;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -1021,7 +1022,8 @@ async fn post(state: &DaemonState, charge: Charge) {
         let _ = write(state, &live, ChargeUpdate::default().idle()).await;
     }
     take_messages(state, &live, &record);
-    if let Some(seen) = let_go(state, &live, &record) {
+    let off = off_keys(state, &live).await;
+    if let Some(seen) = let_go(state, &live, &record, &off) {
         let _ = write(state, &live, ChargeUpdate::default().seen(seen)).await;
     }
     let record_approvals = record.approvals.clone();
@@ -1496,12 +1498,40 @@ fn left(roster: &Roster, scope: &ChargeScope, key: &str) -> bool {
     })
 }
 
-/// Drops what waits for `live` about an Operation it keeps no longer, and forgets it was told of
-/// one, so it is told again should the Operation come back. Answers the record's seen keys without
-/// those, when there were any.
-fn let_go(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Option<Vec<String>> {
+/// What the keys of a Station's dark event begin with.
+fn dark_key(station: &str) -> String {
+    format!("dark:{station}:")
+}
+
+/// What the keys of the dark events of each Station that is off begin with, for M's charge, which
+/// alone is told of a dark Station.
+async fn off_keys(state: &DaemonState, live: &Live) -> Vec<String> {
+    if live.scope != ChargeScope::M {
+        return Vec::new();
+    }
+    let intake = state.intake.clone();
+    tokio::task::spawn_blocking(move || intake.station_stops().unwrap_or_default())
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|stop| dark_key(&stop.station))
+        .collect()
+}
+
+/// Drops what waits for `live` about an Operation it keeps no longer or under a key `off` begins,
+/// and forgets it was told of one, so it is told again should the Operation come back, or the
+/// Station be on and still silent. Answers the record's seen keys without those, when there were
+/// any.
+fn let_go(
+    state: &DaemonState,
+    live: &Live,
+    record: &ChargeRecord,
+    off: &[String],
+) -> Option<Vec<String>> {
     let roster = state.current().roster;
-    let gone = |key: &str| left(&roster, &live.scope, key);
+    let gone = |key: &str| {
+        left(&roster, &live.scope, key) || off.iter().any(|dark| key.starts_with(dark.as_str()))
+    };
     if let Ok(mut waiting) = live.waiting.lock() {
         waiting.retain(|event| !event.key.as_deref().is_some_and(gone));
     }
@@ -2060,11 +2090,11 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         keep::close_healed(state);
         found.extend(frozen_polls(state, live));
         found.extend(unsettled_sleepers(state, live));
-        let window = state.station.limits().head_of_station.dark_window.0;
-        // A Station a person or a deploy stopped on purpose is not reported dark until its time.
+        // A Station that is on is meant to be there, however long it has been silent; one that is
+        // off is not reported.
         let stopped = super::stopped::Stopped::read(state);
         if let (Ok(known), Ok(alive)) = (
-            state.intake.stations(window),
+            state.intake.stations(Duration::MAX),
             state
                 .intake
                 .stations(state.intake.limits().stations.gone_dark_after.0),
@@ -2088,7 +2118,11 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
                             last_check_in: dark.seen(),
                         }),
                     )
-                    .keyed(format!("dark:{}:{}", dark.station(), dark.seen())),
+                    .keyed(format!(
+                        "{}{}",
+                        dark_key(dark.station()),
+                        dark.seen()
+                    )),
                 );
             }
         }

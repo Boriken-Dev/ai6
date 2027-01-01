@@ -4270,6 +4270,85 @@ fn at_version_two(location: &str) {
         .unwrap();
 }
 
+/// A host turns Stations off and on with no Station or gateway of its own running, and a database of
+/// another build is left as it is.
+#[test]
+fn a_host_turns_stations_off_and_on_and_leaves_another_build_s_database() {
+    use ai6::{AuditStore as _, StationStopStore as _, StationStore as _};
+    for (backend, location, _kept) in databases() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = bootstrap(
+            dir.path(),
+            &format!("id = \"hq-1\"\n[registry]\nlocation = '{location}'\n"),
+        );
+        let run = |command: &[&str]| {
+            let output = ai6()
+                .arg("registry")
+                .args(command)
+                .arg("--config")
+                .arg(&file)
+                .output()
+                .expect("the AI6 command should start");
+            (
+                output.status.success(),
+                format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                ),
+            )
+        };
+        let open = || ai6::SqlRegistry::open(&location).unwrap();
+        open().check_in("worker", Default::default()).unwrap();
+
+        let (done, said) = run(&["station-off", "worker", "nobody", "--reason", "x"]);
+        assert!(!done && said.contains("no Station is named"), "{said}");
+        assert!(open().station_stops().unwrap().is_empty(), "{backend}");
+
+        let off = [
+            "station-off",
+            "worker",
+            "--reason",
+            "a new disk",
+            "--by",
+            "ops",
+        ];
+        let (done, said) = run(&off);
+        assert!(done && said.contains("worker is off since "), "{said}");
+        let stops = open().station_stops().unwrap();
+        assert_eq!((stops.len(), stops[0].until), (1, None), "{backend}");
+        let (done, said) = run(&[
+            "station-off",
+            "worker",
+            "--for",
+            "15m",
+            "--reason",
+            "deploy",
+        ]);
+        assert!(done && said.contains("worker is off until "), "{said}");
+
+        let (done, said) = run(&["station-on", "worker"]);
+        assert!(done && said.contains("worker is on"), "{said}");
+        assert!(open().station_stops().unwrap().is_empty(), "{backend}");
+        let (done, said) = run(&["station-on", "worker"]);
+        assert!(done && said.contains("worker was on already"), "{said}");
+        let audits = open().audit_records().unwrap();
+        assert!(
+            audits.iter().any(|record| record.action == "station.stop"
+                && record.actor == "operator:ops"
+                && record.target == "worker until it is turned on: a new disk"),
+            "{backend}: {audits:?}"
+        );
+
+        open_raw(&location)
+            .write(|tx| tx.execute("UPDATE ai6_schema SET version = 3", &[]))
+            .unwrap();
+        let (done, said) = run(&off);
+        assert!(!done && said.contains("is of another build"), "{said}");
+        assert_eq!(schema_state(&location).0, 3, "{backend}: nothing moved");
+    }
+}
+
 #[test]
 fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
     use ai6::RunStore as _;

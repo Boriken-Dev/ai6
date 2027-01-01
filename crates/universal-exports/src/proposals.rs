@@ -50,6 +50,7 @@ fn placement_facts(
         .map_err(|_| ApiError::internal())?;
     let headquarters = registry.headquarters().map_err(|_| ApiError::internal())?;
     let leases = registry.leases().map_err(|_| ApiError::internal())?;
+    let stops = registry.station_stops().map_err(|_| ApiError::internal())?;
     let (source, policy) = published_policy(
         &records,
         headquarters.as_ref().map(|lease| lease.station()),
@@ -73,6 +74,7 @@ fn placement_facts(
                 registry.limits().stations.gone_dark_after.0,
                 load,
             )
+            .with_stops(&stops)
         })
         .collect();
     Ok((source.station().to_owned(), policy, stations))

@@ -690,7 +690,7 @@ fn hold(agent: &str, at: f64) -> RosterHold {
 
 fn stop(registry: &dyn TestRegistry, station: &str) {
     registry
-        .stop_station(station, Duration::from_secs(600), "upgrade", "ada")
+        .stop_station(station, Some(Duration::from_secs(600)), "upgrade", "ada")
         .unwrap();
 }
 

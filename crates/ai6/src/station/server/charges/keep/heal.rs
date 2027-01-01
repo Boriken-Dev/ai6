@@ -173,8 +173,8 @@ impl AreaDesk {
             crate::station::server::stopped::Stopped::read(&self.state).mark(station)
         {
             return Err(format!(
-                "Station {station} is {}: it is not healed until then, and nobody is woken for \
-                 its silence",
+                "Station {station} is {}: it is not healed until it is on, and nobody is woken \
+                 for its silence",
                 crate::station::server::stopped::said(stop)
             ));
         }

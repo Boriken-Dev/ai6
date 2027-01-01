@@ -58,8 +58,7 @@ class StationSummary {
   /// that polls none.
   final List<SourcePoll> sourcePolls;
 
-  /// Set while a person or a deploy has said the Station is stopped on purpose; nobody is woken for
-  /// its silence until then.
+  /// Set while the Station is off: it takes no new Mission and nobody is woken for its silence.
   final StationStopped? stopped;
 
   /// For each Operation it hosts whose repository address nobody gave: what it cannot check or
@@ -143,26 +142,40 @@ class StationSummary {
 /// How the polls of one Source go.
 typedef SourcePoll = WireStationBoardStationsSourcePolls;
 
-/// A Station a person or a deploy said is stopped on purpose, until a time, by whom and why.
+/// What a person or a deploy said when they turned a Station off.
 class StationStopped {
   const StationStopped({
-    required this.until,
     required this.reason,
     required this.by,
+    required this.at,
+    this.until,
   });
 
-  /// Unix seconds the mark ends by itself.
-  final double until;
+  /// Unix seconds it is on again by itself; `null` until somebody turns it on.
+  final double? until;
+
+  /// Unix seconds it was turned off.
+  final double at;
   final String reason;
   final String by;
 
   factory StationStopped.fromWire(WireStationBoardStationsStopped wire) =>
-      StationStopped(until: wire.until, reason: wire.reason, by: wire.by);
+      StationStopped(
+        until: wire.until,
+        reason: wire.reason,
+        by: wire.by,
+        at: wire.at,
+      );
 
-  /// The one sentence every place says: `stopped on purpose until 2026-12-24 10:00:00 (UTC-04:00),
-  /// by alice: deploy`.
-  String get description =>
-      'stopped on purpose until ${ooExactTime(until)}, by $by: $reason';
+  /// The one sentence every place says: `off until 2026-12-24 10:00:00 (UTC-04:00), by alice:
+  /// deploy`, or since when it is off.
+  String get description {
+    final when = switch (until) {
+      final until? => 'until ${ooExactTime(until)}',
+      null => 'since ${ooExactTime(at)}',
+    };
+    return 'off $when, by $by: $reason';
+  }
 }
 
 class StationPairingOptions {

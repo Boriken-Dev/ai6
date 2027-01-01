@@ -1299,14 +1299,14 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         "PUT",
         "/v1/user/stations/{station_id}/stopped",
         Cover::Exempt(
-            "it hides a Station's silence from everybody; a person or a deploy says so with `ai6ctl stations stopping`, and the board shows her the mark",
+            "a Station that is off takes no work and its silence wakes nobody; a person or a deploy turns it off with `ai6ctl stations off`, and the board shows her that it is",
         ),
     ),
     (
         "DELETE",
         "/v1/user/stations/{station_id}/stopped",
         Cover::Exempt(
-            "who marked a Station takes the mark back with `ai6ctl stations resuming`; it ends by itself as well",
+            "who turned a Station off turns it on with `ai6ctl stations on`; one off for a time is on by itself after it",
         ),
     ),
     (

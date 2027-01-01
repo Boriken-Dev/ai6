@@ -32,22 +32,23 @@ pub(crate) enum StationsCommand {
         /// The dark Station to forget.
         station: String,
     },
-    /// Say Stations are stopping on purpose until a time, for a reason: nobody is woken for their
-    /// silence until then, and every place a Station is shown says so. It stops nothing (needs
-    /// station.configure on each; the time is at most `[registry.limits.stations] stop_longest`).
-    Stopping {
+    /// Turn Stations off: each takes no new Mission, nobody is woken for its silence and M does not
+    /// repair it, and every place a Station is shown says so. Its Runs go on and its service is not
+    /// stopped (needs station.configure on each).
+    Off {
         #[command(flatten)]
         which: crate::stations_stop::Which,
-        /// For how long (e.g. 90, 15m, 2h); the registry's usual time when omitted.
+        /// For how long (e.g. 90, 15m, 2h); it is on again then, or when it checks in after it was
+        /// silent. When omitted, until it is turned on.
         #[arg(long = "for", value_name = "TIME")]
         length: Option<String>,
         /// Why, as a person reads it later.
         #[arg(long)]
         reason: String,
     },
-    /// Say Stations are no longer stopped on purpose (needs station.configure on each); their
-    /// silence is then reported as before. A Station that checks in after being silent ends it itself.
-    Resuming {
+    /// Turn Stations on: they take Missions again, and one that is silent is down, which M is woken
+    /// for (needs station.configure on each).
+    On {
         #[command(flatten)]
         which: crate::stations_stop::Which,
     },

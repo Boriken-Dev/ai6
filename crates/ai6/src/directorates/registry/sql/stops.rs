@@ -1,6 +1,6 @@
-//! Stations stopped on purpose in a table of records: one row for each Station, a column for each
+//! Stations that are off, in a table of records: one row for each Station, a column for each
 //! field. The end of a mark is kept to the nanosecond, since it limits how long a silence is
-//! hidden; every comparison is on the database's own clock. A new family with no earlier table, so
+//! hidden; one without an end has the last second of the years kept there. Every comparison is on the database's own clock. A new family with no earlier table, so
 //! nothing moves: an older database gets the empty table when this build opens it.
 
 use std::io;
@@ -12,7 +12,7 @@ use guatiao::Timestamp;
 
 use super::SqlRegistry;
 use super::db::Tx;
-use super::rows::{end, instant, seconds};
+use super::rows::{end, end_of, instant, never, seconds};
 use crate::directorates::registry::stops::{StationStop, StationStopStore, check_call, ends_with};
 use crate::directorates::registry::store::{StationRecord, validate_station_id};
 
@@ -38,7 +38,7 @@ impl StopRow {
     fn of(stop: &StationStop) -> io::Result<Self> {
         Ok(Self {
             station: stop.station.clone(),
-            until: end(stop.until)?,
+            until: stop.until.map_or_else(never, end)?,
             reason: stop.reason.clone(),
             by: stop.by.clone(),
             set_at: instant(stop.at)?,
@@ -50,7 +50,7 @@ impl From<StopRow> for StationStop {
     fn from(row: StopRow) -> Self {
         Self::new(
             row.station,
-            seconds(row.until),
+            end_of(row.until),
             row.reason,
             row.by,
             seconds(row.set_at),
@@ -58,11 +58,19 @@ impl From<StopRow> for StationStop {
     }
 }
 
+/// Whether `station` has a mark that a check-in can end: one with a time.
+fn may_end(tx: &mut Tx<'_>, station: &str) -> io::Result<bool> {
+    Ok(tx
+        .records()?
+        .get(&TABLE, &[station.into()])?
+        .is_some_and(|stored| end_of(stored.row.until).is_some()))
+}
+
 impl SqlRegistry {
     /// Ends the mark of `station` when a check-in now ends it: called in the check-in's write,
     /// before it replaces the Station's record. A Station that checked in through this handle
     /// lately was not silent, and nothing is read for it. The table is held only when there is a
-    /// mark.
+    /// mark with a time.
     pub(super) fn end_stop_on_check_in(
         &self,
         tx: &mut Tx<'_>,
@@ -75,11 +83,11 @@ impl SqlRegistry {
         {
             return Ok(());
         }
-        if tx.records()?.get(&TABLE, &[station.into()])?.is_none() {
+        if !may_end(tx, station)? {
             return Ok(());
         }
         tx.records()?.hold(&[&*TABLE])?;
-        if tx.records()?.get(&TABLE, &[station.into()])?.is_none() {
+        if !may_end(tx, station)? {
             return Ok(());
         }
         let previous = tx
@@ -108,7 +116,7 @@ impl StationStopStore for SqlRegistry {
     fn stop_station(
         &self,
         station: &str,
-        length: Duration,
+        length: Option<Duration>,
         reason: &str,
         by: &str,
     ) -> io::Result<StationStop> {
@@ -118,7 +126,7 @@ impl StationStopStore for SqlRegistry {
             let now = tx.now()?;
             let stop = StationStop::new(
                 station,
-                now + length.as_secs_f64(),
+                length.map(|length| now + length.as_secs_f64()),
                 reason.trim(),
                 by.trim(),
                 now,
@@ -139,7 +147,7 @@ impl StationStopStore for SqlRegistry {
             };
             tx.records()?.delete(&TABLE, &[station.into()])?;
             let stop = StationStop::from(found.row);
-            Ok((stop.until > now).then_some(stop))
+            Ok(stop.in_force(now).then_some(stop))
         })
     }
 
@@ -153,7 +161,7 @@ impl StationStopStore for SqlRegistry {
             let found = tx.records()?.get(&TABLE, &[station.into()])?;
             Ok(found
                 .map(|stored| StationStop::from(stored.row))
-                .filter(|stop| stop.until > now))
+                .filter(|stop| stop.in_force(now)))
         })
     }
 
@@ -169,7 +177,7 @@ impl StationStopStore for SqlRegistry {
             Ok(rows
                 .into_iter()
                 .map(|stored| StationStop::from(stored.row))
-                .filter(|stop| stop.until > now)
+                .filter(|stop| stop.in_force(now))
                 .collect())
         })
     }
@@ -205,7 +213,7 @@ mod tests {
         on_each_database(|location| {
             let registry = SqlRegistry::open(location).unwrap();
             let stop = registry
-                .stop_station("station-a", 5 * MINUTE, "deploy \"é\"", "alice")
+                .stop_station("station-a", Some(5 * MINUTE), "deploy \"é\"", "alice")
                 .unwrap();
             let database = raw(location);
             let held = columns(&database, TABLE);
@@ -246,7 +254,7 @@ mod tests {
             make_version_3(location);
             let registry = SqlRegistry::open(location).unwrap();
             registry
-                .stop_station("station-a", MINUTE, "why", "alice")
+                .stop_station("station-a", Some(MINUTE), "why", "alice")
                 .unwrap();
         });
         on_each_database(|location| {
@@ -255,7 +263,7 @@ mod tests {
             let registry = SqlRegistry::open(location).unwrap();
             assert!(registry.station_stops().unwrap().is_empty());
             registry
-                .stop_station("station-a", MINUTE, "why", "alice")
+                .stop_station("station-a", Some(MINUTE), "why", "alice")
                 .unwrap();
             assert_eq!(registry.station_stops().unwrap().len(), 1);
         });
@@ -275,7 +283,7 @@ mod tests {
             assert!(!has_table(&raw(location), TABLE), "a reader makes nothing");
             SqlRegistry::open(location)
                 .unwrap()
-                .stop_station("station-a", MINUTE, "why", "alice")
+                .stop_station("station-a", Some(MINUTE), "why", "alice")
                 .unwrap();
             let registry = reading().open_sql_registry(location).unwrap();
             assert_eq!(registry.station_stops().unwrap().len(), 1);

@@ -3303,7 +3303,6 @@ mod tests {
 
         let station = from_toml::<StationRuntime>("").unwrap().limits();
         assert_eq!(station.harness.interrupt_grace, Seconds::new(10));
-        assert_eq!(station.head_of_station.dark_window, Seconds::new(86_400));
         assert_eq!(station.charges.said_bytes, Limit::at(1_024));
         assert_eq!(station.safehouses.rollover_reason_chars, Limit::at(240));
         assert_eq!(station.accounts.script_operations, 5_000_000);

@@ -1,13 +1,13 @@
-//! Stations stopped on purpose, as the code that answers silence reads them.
+//! Stations that are off, as the code that answers silence reads them.
 //!
-//! A person or a deploy said the Station is stopped until a time, for a reason
-//! ([`StationStopStore`](crate::directorates::registry::stops::StationStopStore)), so until that
-//! time nobody is woken for its silence: M's dark event, the notices of the charges it no longer
+//! A person or a deploy turned the Station off, for a reason
+//! ([`StationStopStore`](crate::directorates::registry::stops::StationStopStore)), so until it is
+//! on nobody is woken for its silence: M's dark event, the notices of the charges it no longer
 //! keeps, M's `station_heal`, the Headquarters' Report of a verifying Mission on it and the
 //! recovery of a Mission's lapsed lease pass it over. Nothing else of the Station is passed over:
-//! what went wrong before its last check-in is no silence ([`Stopped::silent_since`]). The mark ends
-//! at its time or when the Station checks in after it was silent, and from that moment everything
-//! is as it was. The Registry's clock decides what is in force. A mark or a check-in the Registry
+//! what went wrong before its last check-in is no silence ([`Stopped::silent_since`]). It is on
+//! when somebody turns it on, and one turned off for a time also at that time or when it checks in
+//! after it was silent; from that moment everything is as it was. The Registry's clock decides what is in force. A mark or a check-in the Registry
 //! cannot read is none, so a failure never hides a silence.
 
 use std::collections::BTreeMap;
@@ -61,7 +61,7 @@ impl Stopped {
         self.marks.contains_key(station) && self.seen.get(station).is_none_or(|seen| *seen <= since)
     }
 
-    /// Whether the lapsed `lease` stays with its Station, which is stopped on purpose: for
+    /// Whether the lapsed `lease` stays with its Station, which is off: for
     /// `[registry.limits.stations] stop_keeps_work` after it lapsed, and past that for as long as no
     /// other Station could go on with its Mission.
     pub(in crate::station::server) fn keeps(&self, state: &DaemonState, lease: &Lease) -> bool {
@@ -76,8 +76,8 @@ impl Stopped {
     }
 }
 
-/// Renews the Mission leases this Station still holds when it starts again within a stop on purpose,
-/// before its first check-in: that check-in ends the mark, and the Headquarters, which left the
+/// Renews the Mission leases this Station still holds when it starts again while it is off,
+/// before its first check-in: that check-in may end the mark, and the Headquarters, which left the
 /// lapsed leases to this Station until then, would recover them before the first round here.
 pub(in crate::station::server) fn take_up(state: &DaemonState) {
     let station = state.station_id.as_str();
@@ -95,7 +95,7 @@ pub(in crate::station::server) fn take_up(state: &DaemonState) {
     }
 }
 
-/// What a Station stopped on purpose is told, in the words every place uses.
+/// What is said of a Station that is off, in the words every place uses.
 #[cfg(feature = "cables-mcp")]
 pub(in crate::station::server) fn said(stop: &StationStop) -> String {
     crate::wire::StationStopped::from(stop.clone()).line()

@@ -25,8 +25,8 @@ StationSummary _station(String id, String state) => StationSummary(
           ),
         ]
       : const [],
-  stopped: state == 'stopped'
-      ? const StationStopped(until: 2e9, reason: 'deploy', by: 'alice')
+  stopped: state == 'off'
+      ? const StationStopped(reason: 'deploy', by: 'alice', at: 1.9e9)
       : null,
 );
 
@@ -41,7 +41,7 @@ StationBoardSummary _stations(Map<String, String> states) =>
 
 const _everyState = {
   'st-d': 'dark',
-  'st-c': 'stopped',
+  'st-c': 'off',
   'st-b': 'degraded',
   'st-a': 'online',
 };
@@ -85,7 +85,7 @@ void main() {
     ) async {
       await _open(tester, _everyState, width: width);
       final tile = find.text(
-        _tally(['1 online', '1 degraded', '1 stopped', '1 dark']),
+        _tally(['1 online', '1 degraded', '1 off', '1 dark']),
       );
       expect(tile, findsOneWidget);
       final paragraph = tester.renderObject<RenderParagraph>(
@@ -103,7 +103,7 @@ void main() {
       });
       expect(colours['1 online'], tokens.success);
       expect(colours['1 degraded'], tokens.warning);
-      expect(colours['1 stopped'], tokens.muted);
+      expect(colours['1 off'], tokens.muted);
       expect(colours['1 dark'], tokens.danger);
     });
   }
@@ -122,7 +122,7 @@ void main() {
     for (final (label, id) in [
       ('Online  1', 'st-a'),
       ('Degraded  1', 'st-b'),
-      ('Stopped  1', 'st-c'),
+      ('Off  1', 'st-c'),
       ('Dark  1', 'st-d'),
     ]) {
       await tester.ensureVisible(_chip(label));
@@ -135,9 +135,9 @@ void main() {
   testWidgets('a state with no Station is neither counted nor offered', (
     tester,
   ) async {
-    await _open(tester, {'st-c': 'stopped', 'st-d': 'dark'});
-    expect(find.text(_tally(['1 stopped', '1 dark'])), findsOneWidget);
-    expect(_chip('Stopped  1'), findsOneWidget);
+    await _open(tester, {'st-c': 'off', 'st-d': 'dark'});
+    expect(find.text(_tally(['1 off', '1 dark'])), findsOneWidget);
+    expect(_chip('Off  1'), findsOneWidget);
     expect(_chip('Dark  1'), findsOneWidget);
     expect(_chip('Online  0'), findsNothing);
     expect(_chip('Degraded  0'), findsNothing);
