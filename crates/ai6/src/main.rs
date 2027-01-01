@@ -2977,21 +2977,25 @@ fn node_record(
     Some(snapshot.settings.station.limits())
 }
 
-/// The Universal Exports this Station publishes to, as its node links to it by `limits`; none for a
-/// Station that does not publish. An address or a `ca_file` that cannot be used is said and leaves
-/// the node without that link, since the node still serves the ways that do not need it.
+/// The address the node links to: `[unex] url`, else the gateway on this host. No `station_token` is
+/// asked for, unlike for publishing: the node proves itself with its own key.
+fn node_gateway_url(located: &Located<Bootstrap>) -> Result<Option<String>, String> {
+    if let Some(url) = &located.value.unex.url {
+        return Ok(Some(url.clone()));
+    }
+    Ok(ai6::bootstrap::local_token::local_station_channel(located)?.map(|(url, _)| url))
+}
+
+/// The Universal Exports this Station's node links to by `limits`; none when no address of one is
+/// known. An address or a `ca_file` that cannot be used is said and leaves the node without that
+/// link, since the node still serves the ways that do not need it.
 fn node_gateway(
     located: &Located<Bootstrap>,
     limits: Option<ai6::station::limits::PublisherLimits>,
 ) -> Option<ai6::station::node::gateway::NodeGateway> {
     let unex = &located.value.unex;
     let found = || -> Result<Option<ai6::station::node::gateway::NodeGateway>, String> {
-        let url = match (&unex.url, &unex.station_token) {
-            (url, Some(_)) => url.clone(),
-            (_, None) => {
-                ai6::bootstrap::local_token::local_station_channel(located)?.map(|(url, _)| url)
-            }
-        };
+        let url = node_gateway_url(located)?;
         let Some(url) = url else {
             return Ok(None);
         };
@@ -5482,13 +5486,34 @@ mod tests {
     use std::cell::Cell;
     use std::time::Duration;
 
-    use ai6::bootstrap::StartRetry;
+    use ai6::bootstrap::{Bootstrap, Located, StartRetry, local_token};
 
-    use super::{Cli, OpenFailure, pin_terms, retrying};
+    use super::{Cli, OpenFailure, node_gateway_url, pin_terms, retrying};
 
     #[test]
     fn cli_definition_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn a_node_links_by_the_url_of_a_station_that_has_no_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut located = Located::<Bootstrap>::default();
+        located.value.unex.state_dir = Some(dir.path().to_path_buf());
+        assert_eq!(node_gateway_url(&located), Ok(None));
+
+        local_token::open_or_create_station_token(dir.path()).unwrap();
+        let here = local_token::loopback_origin(located.unex_listen());
+        assert_eq!(node_gateway_url(&located), Ok(Some(here)));
+
+        let other = tempfile::tempdir().unwrap();
+        located.value.unex.state_dir = Some(other.path().to_path_buf());
+        located.value.unex.url = Some("https://gateway.example".to_owned());
+        assert!(located.value.unex.station_token.is_none());
+        assert_eq!(
+            node_gateway_url(&located),
+            Ok(Some("https://gateway.example".to_owned()))
+        );
     }
 
     /// The command lines that open the databases to write them.

@@ -69,8 +69,9 @@ own node holds to it, else through the gateway.
 
 ## A node reached through Universal Exports
 
-A node whose `dial` lists `gateway` dials the gateway its Station publishes to (`[unex] url`, with
-`ca_file`), by the transports the Station's own link uses, and proves `node.key`. The gateway takes the
+A node whose `dial` lists `gateway` dials the gateway at `[unex] url` (with `ca_file`), else the one on
+its own host, by the transports the Station's own link uses, and proves `node.key`. It needs no
+`station_token`, so the node of a Station that does not publish keeps the link too. The gateway takes the
 link when the node record that Station signed names the key and the roots the gateway pins
 (`AI6_EXPORTS_SECRET_TRUST`) vouch for the record; it asks again every `[unex.gateway]
 station_recheck` and ends the link when the record names another key, or when the Registry could not be
@@ -94,9 +95,10 @@ each way and which side ended it. One that cannot be recorded is not joined. `[u
 `node_joins_per_opener` those of one asker; past a bound the stream is refused with the reason.
 
 `ai6 theater serve` says at start whether its node keeps a link: `linked to Universal Exports`,
-`dialling Universal Exports`, or `no link to Universal Exports` and why. A Station that does not
-publish has no gateway to dial, so its node keeps none and says so: it is reached on the Station's
-ports, on an endpoint in `listen`, or by naming in `dial` a Station whose node listens.
+`dialling Universal Exports`, or `no link to Universal Exports` and why. Without `[unex] url` and with
+no gateway on its host a node has no gateway to dial: it keeps no link, says so in the log, and is
+reached on the Station's ports, on an endpoint in `listen`, or by naming in `dial` a Station whose node
+listens.
 
 The link is dialled at `/v1/links/node`, which a reverse proxy must pass on as a WebSocket
 ([access](access.md#behind-a-reverse-proxy)). With several gateways a stream is joined at the one the

@@ -176,8 +176,9 @@ mode = "system"
 ```
 
 A Station publishes when the file has both `[unex] url` and `station_token`; a `url` alone is for
-`ai6ctl` and Outer Office. The Station's `[unex] station_token` and the gateway's are one value, so a
-host running both names it once.
+`ai6ctl`, Outer Office and the link the Station's node keeps to the gateway, which proves itself by
+its own key. The Station's `[unex] station_token` and the gateway's are one value, so a host running
+both names it once.
 
 With no `station_token`, a gateway whose `listen` is loopback makes one: a file `station-token` in its
 state directory, with no access but its owner's (32 random bytes as 64 hex digits, never

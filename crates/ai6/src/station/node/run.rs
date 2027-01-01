@@ -432,7 +432,9 @@ fn keep_gateway(config: &RunConfig, node: &mut Running) -> GatewayStatus {
         );
     }
     let _ = node;
-    GatewayStatus::none("this Station does not publish to one")
+    let why = "no address of Universal Exports is known: set [unex] url";
+    tracing::info!("the node keeps no link to Universal Exports: {why}");
+    GatewayStatus::none(why)
 }
 
 /// Serves the node until `stop` is set. `ready` is called once the node listens.

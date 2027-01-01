@@ -244,6 +244,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A Station's node links to Universal Exports by `[unex] url` alone.** It asked for a `station_token` too, so the node of a
+  Station that does not publish could not be reached through the gateway, and its log did not say why.
 - **The Station's log names an ambient credential of a Theater once,** not at every look at the Theater: again only when it is found anew.
 - **Removing an account removes the key typed for it.** The key a person typed into **Add account** stayed in the Vault, named by
   nothing.
