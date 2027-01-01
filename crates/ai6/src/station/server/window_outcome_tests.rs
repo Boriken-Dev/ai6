@@ -10,7 +10,7 @@ use super::*;
 use crate::directorates::m::mission::MissionState;
 use crate::directorates::registry::brief_data::{LeaseMeta, SleeperOrigin};
 use crate::directorates::registry::runs::{NewRun, RunRecord, RunResult, RunStatus, RunUpdate};
-use crate::directorates::registry::store::{Brief, FiledBrief, LeaseRecovery, Reentry};
+use crate::directorates::registry::store::{Brief, FiledBrief, LeaseRecovery, Reentry, window_run};
 
 const LAST: &str = "20261201T0300Z";
 const NOW: &str = "20261202T0300Z";
@@ -294,5 +294,71 @@ fn an_unconfirmed_cancel_names_no_run_for_a_window_that_had_none() {
     };
     assert_eq!(named(&none), None);
     assert_eq!(named(&own).as_deref(), Some("provider-2"));
+    stop(&state);
+}
+
+/// A Mission resumed when its Run's record is gone opens one that answers the window it is claimed for.
+#[test]
+fn a_run_opened_by_a_resume_answers_the_claimed_window() {
+    let root = tempfile::tempdir().unwrap();
+    let state = test_state(root.path(), "", AGENTS);
+    let mission = state
+        .missions
+        .lock()
+        .unwrap()
+        .get("mission-1")
+        .cloned()
+        .unwrap();
+    let manifest = LaunchManifest {
+        pool: None,
+        handler_provider: "mock-verdict".to_owned(),
+        terminal_provider: "mock-terminal".to_owned(),
+        working_directory: root.path().to_string_lossy().into_owned(),
+        model: None,
+        effort: None,
+        cover: None,
+        station_id: Some(state.station_id.clone()),
+        theater_id: None,
+        mode: Default::default(),
+        run: None,
+        runner: None,
+        clearance: None,
+        overlays: Vec::new(),
+        history: None,
+    };
+    state
+        .missions
+        .lock()
+        .unwrap()
+        .set_operation("mission-1", manifest)
+        .unwrap();
+    let brief = for_window(&pinned_brief("window-resumed", &[]), NOW);
+    let key = brief.key();
+    state.intake.submit_brief(&brief).unwrap();
+    let meta = LeaseMeta {
+        mission_id: Some("mission-1".to_owned()),
+        operation: Some("G".to_owned()),
+        ..LeaseMeta::default()
+    };
+    state
+        .intake
+        .claim_with_lease(
+            Some(key.as_str()),
+            &state.station_id,
+            Duration::from_secs(60),
+            meta,
+        )
+        .unwrap()
+        .expect("the brief is claimed");
+    let hold = acquire_run_hold(
+        &state,
+        &mission,
+        &RunId::try_from("provider-1".to_owned()).unwrap(),
+    )
+    .unwrap();
+    let run = state.intake.run(&hold.id).unwrap().unwrap();
+    assert_eq!(run.window.as_deref(), Some(NOW));
+    let answered = window_run(state.intake.as_ref(), &key, "mission-1").unwrap();
+    assert_eq!(answered.map(|run| run.id), Some(hold.id));
     stop(&state);
 }

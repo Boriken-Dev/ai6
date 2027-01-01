@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::directorates::m::mission::ParkedOn;
+use crate::directorates::registry::store::recorded_window;
 
 /// The Registry lease this Station holds on a Mission's Run, if any.
 pub(super) fn run_hold(state: &DaemonState, mission_id: &str) -> Option<RunHold> {
@@ -162,6 +163,14 @@ pub(super) fn acquire_run_hold(
                 .number(attempt, None)
                 .build();
             if let Some(brief) = brief_claim(state, mission_id) {
+                // What a Run of a standing Mission came to is filed for the window it records.
+                let filed = state.intake.filed_brief(&brief.key).ok().flatten();
+                if let Some(window) = filed
+                    .as_ref()
+                    .and_then(|filed| recorded_window(&filed.brief))
+                {
+                    new_run = new_run.into_builder().window(window).build();
+                }
                 new_run = new_run.into_builder().brief(brief).build();
             }
             if let Some(operation) = &mission.operation_id {
