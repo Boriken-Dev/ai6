@@ -160,7 +160,7 @@ the model must never see, and a display of values the person chose to look at. T
   the host's per-request key, binds the whole answer, replaces the form with a final state (the fields and their undo history gone) and calls `onReply(AcpSecretAccepted)` once; Decline and Cancel call it with
   `AcpSecretDeclined` and `AcpSecretCancelled`. **`onReply` is the card's only output**: the app sends that to the host, and nothing else carries a
   value. A new `request` object starts a new form; typed text is wiped when the card leaves.
-- `SecretShowCard({open: AcpSecretShowOpen, environment, deliver: ValueListenable<AcpSecretShowDeliver?>, onReady, onDone, agent, more, copy})`: asks
+- `SecretShowCard({open: AcpSecretShowOpen, environment, deliver: ValueListenable<AcpSecretShowDeliver?>, onReady, onDone, agent, more, copy, words})` (`words: SecretWords`, English by default): asks
   first (Show, Decline, Cancel; nothing is opened before the person says so). Show makes the per-request key bound to this identity and calls
   `onReady(AcpSecretShowOpened.ready(...))`; when the host's second step reaches `deliver` the card refuses it unless its session and request id are
   this card's, opens it (the sender must be `expected`) and draws each value masked, with Show/Hide and Copy per secret field. Copy writes the clipboard
@@ -215,7 +215,9 @@ await showAccountDialog(context, host: myHost, signIn: running);                
   `destination` line, then the schema's fields with each secret one hidden as `SecretRequestCard`'s are, with no default; a
   secret picked from options cannot be hidden, so it is not asked. Send answers with `UnsealedSignInReply(plain, secret)`; the
   fields are emptied when it is sent, when the sign-in is cancelled and when another ask takes its place).
-- `AccountOptions({words, providerIcon, methodIcon, standardTitle, suggestName, taken, more, inputs, ask})`, each optional:
+- `AccountOptions({words, providerIcon, methodIcon, standardTitle, suggestName, taken, more, unavailableAction, inputs, ask})`, each optional:
+  `unavailableAction(context, provider, method, reload)` draws beside a reachable method the catalog marks unavailable.
+  Call `reload()` after the action succeeds to reread the same provider and keep the typed name.
   `providerIcon(context, provider)` and `methodIcon(context, provider, method)` are widgets (none are drawn without them: the
   package names no service); `standardTitle(id)` words a kind's `provides`; `suggestName(provider)` starts a name (the id,
   then `-2`, `-3` while `taken(name)`); `more(context, AccountDraft(provider, name, method))` is the app's part under "More"
