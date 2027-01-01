@@ -967,6 +967,74 @@ mod tests {
 
     #[cfg(feature = "cli")]
     #[tokio::test]
+    async fn a_save_that_leaves_an_agent_no_account_it_may_use_says_so_once() {
+        use ai6::{ConfigProvider, SqlProvider};
+
+        let directory = crate::controls::tests::CaseDir::new();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        let roles = format!(
+            r#"{ROLES}
+            [role.keepers]
+            actions = ["config.read", "config.manage"]
+
+            [[rule]]
+            subject = "person:operator-007"
+            scope = "config:pool"
+            role = "keepers"
+
+            [[rule]]
+            subject = "person:operator-007"
+            scope = "config:charge"
+            role = "keepers"
+            "#
+        );
+        let served = served_with_roster(&roles, Some(source as Arc<dyn ConfigProvider>)).await;
+        let save = async |path: &str, definition: serde_json::Value| -> serde_json::Value {
+            let answer = call(
+                &served,
+                &served.operator,
+                reqwest::Method::PUT,
+                path,
+                Some(definition),
+            )
+            .await;
+            let status = answer.status();
+            let answer = answer.text().await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+            serde_json::from_str(&answer).unwrap()
+        };
+        let grok = json!({
+            "handler": "acp",
+            "operations": ["boriken"],
+            "account": {"one": {"kind": "harness-login", "files": [".grok/auth.json"]}},
+        });
+        save("roster/pools/grok", grok.clone()).await;
+        let keeper = json!({"roles": ["charge"], "handler": "acp", "pool": "grok"});
+        let saved = save("roster/agents/keeper", keeper.clone()).await;
+        assert!(
+            saved.get("changes").is_none(),
+            "it has no work yet: {saved}"
+        );
+        let told = save("roster/charges/m", json!({"agent": "keeper"})).await;
+        assert!(
+            told["changes"][0].as_str().unwrap().starts_with(
+                "Agent keeper has no account it may use for the charge m: pinned pool \"grok\""
+            ),
+            "{told}"
+        );
+        let again = save("roster/agents/keeper", keeper).await;
+        assert!(again.get("changes").is_none(), "told already: {again}");
+        let mut open = grok.clone();
+        open["outside_operations"] = json!(true);
+        let served_now = save("roster/pools/grok", open).await;
+        assert!(served_now.get("changes").is_none(), "{served_now}");
+        let shut = save("roster/pools/grok", grok).await;
+        assert_eq!(shut["changes"].as_array().map(Vec::len), Some(1), "{shut}");
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
     async fn the_assistant_record_is_edited_like_any_other_and_tells_what_it_changes() {
         use ai6::{ConfigProvider, SqlProvider};
 

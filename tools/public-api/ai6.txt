@@ -6779,6 +6779,9 @@ pub fn ai6::directorates::q::host::HostTransport::write_file(&self, &ai6::direct
 pub fn ai6::directorates::q::transport::describe(&guatiao::library::kind::ProviderError) -> alloc::string::String
 pub fn ai6::directorates::q::transport::is_unsupported(&guatiao::library::kind::ProviderError) -> bool
 pub fn ai6::directorates::q::transport::unsupported(&str) -> guatiao::library::kind::ProviderError
+pub mod ai6::directorates::q::unserved
+pub fn ai6::directorates::q::unserved::pools_of_records(impl core::iter::traits::collect::IntoIterator<Item = (alloc::string::String, ai6::StoredRecord)>) -> alloc::vec::Vec<ai6::AccountPool>
+pub fn ai6::directorates::q::unserved::unserved_work(&ai6::directorates::m::roster::Roster, &[ai6::AccountPool], core::option::Option<&str>) -> alloc::vec::Vec<alloc::string::String>
 pub mod ai6::directorates::q::usage_standing
 pub const ai6::directorates::q::usage_standing::STATION_CHECK: &str
 pub fn ai6::directorates::q::usage_standing::answer(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::accounts::AccountRef, f64, f64, &str, ai6_api::limit::Limit) -> core::io::error::Result<()>

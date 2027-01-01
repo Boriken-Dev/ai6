@@ -76,5 +76,29 @@ pub(crate) fn roster_of(source: &dyn ai6::ConfigProvider) -> Option<ai6::Roster>
     source.load("").ok().map(|snapshot| snapshot.roster)
 }
 
+/// Whether a record of `record` decides which accounts an Agent may use.
+pub(crate) fn decides_accounts(record: ConfigRecord) -> bool {
+    matches!(
+        record,
+        ConfigRecord::Agent | ConfigRecord::Pool | ConfigRecord::Charge | ConfigRecord::Operation
+    )
+}
+
+/// The work of the stored roster whose Agent no account pool serves, `assistant` being
+/// Moneypenny's Agent; empty when the roster or the pools cannot be read.
+pub(crate) fn unserved_of(
+    source: &dyn ai6::ConfigProvider,
+    assistant: Option<&str>,
+) -> Vec<String> {
+    use ai6::directorates::q::unserved::{pools_of_records, unserved_work};
+    let Some(roster) = roster_of(source) else {
+        return Vec::new();
+    };
+    let Ok(pools) = source.definitions(ConfigRecord::Pool, &ai6::ConfigScope::Global) else {
+        return Vec::new();
+    };
+    unserved_work(&roster, &pools_of_records(pools.records), assistant)
+}
+
 #[cfg(test)]
 mod tests {}

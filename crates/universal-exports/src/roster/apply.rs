@@ -628,6 +628,7 @@ pub(crate) async fn apply(
         .iter()
         .map(|(record, key, _)| (*record, key.clone()))
         .collect();
+    let assistant = gateway.assistant_agent();
     let (diffs, outcome) = tokio::task::spawn_blocking(move || {
         let _acting = ai6::acting_as(&actor);
         let mut diffs: Vec<(ConfigRecord, String, crate::apply_diff::FieldDiff)> = Vec::new();
@@ -787,6 +788,10 @@ pub(crate) async fn apply(
             .load("")
             .map(|held| lines(&held.roster))
             .unwrap_or_default();
+        let unserved = stored
+            .iter()
+            .any(|(record, _, _)| decides_accounts(*record))
+            .then(|| unserved_of(source.as_ref(), assistant.as_deref()));
         // A new global Operation is given its charge as the record route gives one: once, and only
         // where the Operation has none and the roster has an Agent to keep it.
         let mut new_operations = Vec::new();
@@ -839,13 +844,20 @@ pub(crate) async fn apply(
             .map(|before| ceiling_changes(before, roster_of(source.as_ref())))
             .unwrap_or_default();
         said.extend(ceilings.iter().cloned());
-        let warnings = source
+        let mut warnings: Vec<String> = source
             .load("")
             .map(|held| lines(&held.roster))
             .unwrap_or_default()
             .into_iter()
             .filter(|line| !before.contains(line))
             .collect();
+        if let Some(before) = unserved {
+            warnings.extend(
+                unserved_of(source.as_ref(), assistant.as_deref())
+                    .into_iter()
+                    .filter(|line| !before.contains(line)),
+            );
+        }
         Ok(Applying::Done(changes, revision, said, warnings, ceilings, seeded_targets))
         })();
         (diffs, outcome)

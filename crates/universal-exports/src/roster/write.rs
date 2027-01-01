@@ -721,9 +721,12 @@ pub(crate) async fn put_record(
     let moved_key = key.clone();
     let theater_key = key.clone();
     let actor = crate::actor_of(&person);
+    let assistant = gateway.assistant_agent();
     let outcome = tokio::task::spawn_blocking(move || {
         let _acting = ai6::acting_as(&actor);
         let before = (record == ConfigRecord::Operation).then(|| roster_of(source.as_ref()));
+        let unserved =
+            decides_accounts(record).then(|| unserved_of(source.as_ref(), assistant.as_deref()));
         // What an `assistant` record redirects is told against the settings in force just
         // before it, and only for an accepted edit, whose definition the source parsed the
         // same way.
@@ -782,6 +785,13 @@ pub(crate) async fn put_record(
             .map(|before| ceiling_changes(before, roster_of(source.as_ref())))
             .unwrap_or_default();
         changes.extend(ceilings.iter().cloned());
+        if let Some(before) = unserved {
+            changes.extend(
+                unserved_of(source.as_ref(), assistant.as_deref())
+                    .into_iter()
+                    .filter(|line| !before.contains(line)),
+            );
+        }
         Ok(Ok((revision, changes, ceilings, seeded)))
     })
     .await

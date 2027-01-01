@@ -36,6 +36,7 @@ pub mod secret_use;
 pub mod sign_in;
 pub mod terminal;
 pub mod transport;
+pub mod unserved;
 pub mod usage_standing;
 
 pub use harness_accounts::CREDENTIAL_VARIABLES;
