@@ -412,6 +412,14 @@ async fn an_ended_missions_brief_and_runs_survive_a_station_restart() {
 
     forget_gateways(&served.registry);
     let again = restarted(&served).await;
+    // A gateway reads the shared briefs in the background once it has started.
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while again.gateway.briefs_shared().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the new gateway reads the shared briefs");
     let after = listed_mission(&again.base, &served.viewer, &mission).await;
 
     assert_eq!(after, before);

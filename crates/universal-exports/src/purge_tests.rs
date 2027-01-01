@@ -221,9 +221,10 @@ async fn a_settled_mission_is_deleted_audited_and_gone_from_the_board() {
 
     assert!(served.registry.filed_brief(&mission.uid).unwrap().is_none());
     assert!(served.registry.run(&mission.run).unwrap().is_none());
+    let listed = board(&served).await;
     assert!(
-        !board(&served).await.contains(&mission.uid),
-        "the gateway no longer lists it"
+        !listed.contains(&mission.uid),
+        "the gateway no longer lists it: {listed}"
     );
     let audited = audits(&served, "mission.delete");
     assert_eq!(audited.len(), 1);
