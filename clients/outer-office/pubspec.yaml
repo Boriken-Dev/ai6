@@ -32,17 +32,17 @@ dependencies:
   coqui_acp:
     git:
       url: https://github.com/Boriken-Dev/coqui-acp.git
-      ref: 873d0bc5028a600d0bf368bcd02d7e6830498441
+      ref: 15fe271fa3be77a59705d9a3327dc5351f8e4e2e
       path: bindings/dart/coqui_acp
   coqui_acp_chat:
     git:
       url: https://github.com/Boriken-Dev/coqui-acp.git
-      ref: 873d0bc5028a600d0bf368bcd02d7e6830498441
+      ref: 15fe271fa3be77a59705d9a3327dc5351f8e4e2e
       path: bindings/dart/coqui_acp_chat
   coqui_acp_chat_ui:
     git:
       url: https://github.com/Boriken-Dev/coqui-acp.git
-      ref: 873d0bc5028a600d0bf368bcd02d7e6830498441
+      ref: 15fe271fa3be77a59705d9a3327dc5351f8e4e2e
       path: bindings/dart/coqui_acp_chat_ui
   # Reads the frontmatter of a document by the Agent Overlay Specification's rule, which refuses
   # anchors and aliases.

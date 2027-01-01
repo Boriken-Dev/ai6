@@ -244,6 +244,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A full five-hour Codex limit no longer takes the account out until the week's end.** Every limit of a refused account was
+  read as used up, so charges and Runs waited for the weekly reset; now they wait only for the limit that is full.
 - **On Windows a host's own service restarts itself after it installed or rolled back a release.** The delayed restart was
   written in quotes the command shell does not read, so a task name with a space was refused and the former service went on.
 - **A Station's node links to Universal Exports by `[unex] url` alone.** It asked for a `station_token` too, so the node of a
