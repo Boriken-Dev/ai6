@@ -93,9 +93,12 @@ impl SqlRegistry {
 }
 
 impl StationStore for SqlRegistry {
+    /// Takes no clock: the record is a few hundred KB, and a Station far from the database would
+    /// hold every other writer off while it sends it. The row is its Station's alone, and a
+    /// reader goes by the time in the record.
     fn check_in(&self, station: &str, check_in: crate::wire::CheckIn) -> io::Result<()> {
         validate_station_id(station)?;
-        let now = self.write(|tx, revision| -> io::Result<f64> {
+        let now = self.db.write_records(|tx| -> io::Result<f64> {
             let now = tx.now()?;
             self.end_stop_on_check_in(tx, station, now)?;
             let record = String::from_utf8(check_in_record(
@@ -106,10 +109,11 @@ impl StationStore for SqlRegistry {
             )?)
             .map_err(|_| invalid_data("station record is not UTF-8"))?;
             tx.execute(
-                "INSERT INTO ai6_stations (station, record, revision) VALUES ($1, $2, $3) \
+                "INSERT INTO ai6_stations (station, record, revision) VALUES ($1, $2, \
+                 (SELECT revision FROM ai6_clock WHERE name = 'registry')) \
                  ON CONFLICT (station) DO UPDATE SET record = excluded.record, \
                  revision = excluded.revision",
-                &[station.into(), record.into(), revision.into()],
+                &[station.into(), record.into()],
             )?;
             Ok(now)
         })?;

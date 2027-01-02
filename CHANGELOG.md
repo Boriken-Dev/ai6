@@ -252,6 +252,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A Station far from the database no longer holds the others up when it checks in.** It held every other write of the Registry
+  until its whole record had arrived, and the gateway could drop its links to the Stations meanwhile.
 - **A Mission run by Codex, or by any Agent Client Protocol agent, has its final report.** These only say that a turn is over, so the Mission ended with no final report, waited for a check nobody could make, and a review by such an Agent was never read. The last message the Agent streamed is now its report.
 - Outer Office: Tab no longer goes round between the looks on the Appearance page and a control beside them (caney `c7c7ff9f`).
 - **M leaves a charge that waits for an account's limit alone:** the wait was taken for a missed wake, and M restarted the charge

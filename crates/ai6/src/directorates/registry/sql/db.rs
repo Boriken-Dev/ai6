@@ -919,6 +919,7 @@ impl Database {
     /// waits for the earlier writers of those tables only. An error from `work` rolls everything
     /// back, as does a schema this build does not write: it is read once `work` holds its tables,
     /// which a move holds too.
+    /// A Station's check-in is written here as well: one row that no other writer replaces.
     pub(crate) fn write_records<T, E: From<io::Error>>(
         &self,
         work: impl FnOnce(&mut Tx<'_>) -> Result<T, E>,

@@ -1374,6 +1374,23 @@ pub(super) fn statements_of(registry: &SqlRegistry, work: impl FnOnce()) -> u64 
     registry.tally().1 - before
 }
 
+/// A Station sends a few hundred KB when it checks in, and one far from the database would hold
+/// every other writer off meanwhile.
+#[test]
+fn a_check_in_takes_no_clock() {
+    on_each_database(|location| {
+        let registry = SqlRegistry::open(location).unwrap();
+        let clock = "SELECT revision FROM ai6_clock WHERE name = 'registry'";
+        let before = int(&raw(location), clock);
+        for _ in 0..2 {
+            registry.check_in("station-a", Default::default()).unwrap();
+        }
+        assert_eq!(int(&raw(location), clock), before);
+        let seen = registry.stations(Duration::from_secs(60)).unwrap();
+        assert_eq!(seen.len(), 1);
+    });
+}
+
 /// Each statement is a round trip or two of a Station far from its database.
 #[test]
 fn an_open_and_an_entry_send_the_statements_they_need() {
