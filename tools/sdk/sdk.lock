@@ -37,7 +37,7 @@ app flutter-version 3.52.0-1.0.pre-447 any - -
 app flutter-engine 2ebd4b405dc519510035df3b98733332c7dd824d any - -
 app dart 3.15.0-293.0.dev any - -
 app flutter-web-sdk 3.52-1 any 5ca540a95ca825c86b1a551b950c93247267599edf11f5ad56f6ff7d6df27f4c https://github.com/Boriken-Dev/flutter/releases/download/web-sdk-3.52-1/flutter-web-sdk.zip
-app deps 06f3e29f696e7f07228ab2e5cd22f77219d6efd7 any - https://github.com/Boriken-Dev/ai6.git
+app deps 2386d4092d92500c50ac3c436a5bd848c673d4e4 any - https://github.com/Boriken-Dev/ai6.git
 
 # Android, for Outer Office's APK. The Rust target is added to the default toolchain for the build
 # hooks of the app's native libraries. The SDK and the JDK are the vendor's: the system lines below
