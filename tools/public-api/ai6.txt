@@ -17256,6 +17256,12 @@ pub fn ai6::station::limits::WebProxyLimitsSetters::refusal_report_every(self, i
 pub fn ai6::station::limits::WebProxyLimitsSetters::station_connections(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::WebProxyLimitsSetters::tunnel_idle(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::WebProxyLimitsSetters::tunnel_total(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub mod ai6::station::made_address
+pub const ai6::station::made_address::WORD: &str
+pub fn ai6::station::made_address::ext_address(&str, &str) -> alloc::string::String
+pub fn ai6::station::made_address::is_made(&str) -> bool
+pub fn ai6::station::made_address::kept_name(&str) -> core::result::Result<alloc::string::String, alloc::string::String>
+pub fn ai6::station::made_address::station_named(&str) -> core::option::Option<&str>
 pub mod ai6::station::node
 pub mod ai6::station::node::act
 pub enum ai6::station::node::act::ActError<E>
@@ -17697,6 +17703,7 @@ pub ai6::station::node::run::RunConfig::headquarters_stations: alloc::vec::Vec<a
 pub ai6::station::node::run::RunConfig::limits: ai6::station::limits::NodeLimits
 pub ai6::station::node::run::RunConfig::registry: core::option::Option<ai6::station::node::run::OpenRegistry>
 pub ai6::station::node::run::RunConfig::sealing_dir: core::option::Option<std::path::PathBuf>
+pub ai6::station::node::run::RunConfig::shares: core::option::Option<ai6::station::share::Shares>
 pub ai6::station::node::run::RunConfig::state_dir: std::path::PathBuf
 pub ai6::station::node::run::RunConfig::station: alloc::string::String
 impl ai6::station::node::run::RunConfig
@@ -17708,6 +17715,7 @@ pub fn ai6::station::node::run::RunConfig::headquarters_stations(self, alloc::ve
 pub fn ai6::station::node::run::RunConfig::new(impl core::convert::Into<std::path::PathBuf>, ai6::station::limits::NodeLimits) -> Self
 pub fn ai6::station::node::run::RunConfig::registry(self, ai6::station::node::run::OpenRegistry) -> Self
 pub fn ai6::station::node::run::RunConfig::sealing_dir(self, impl core::convert::Into<std::path::PathBuf>) -> Self
+pub fn ai6::station::node::run::RunConfig::shares(self, ai6::station::share::Shares) -> Self
 pub fn ai6::station::node::run::RunConfig::station(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::station::node::run::advertised(&[alloc::string::String], &str) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::station::node::run::open_node_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
@@ -17939,6 +17947,7 @@ pub ai6::station::node::trust::TrustConfig::default_roots: alloc::vec::Vec<alloc
 pub ai6::station::node::trust::TrustConfig::headquarters_any: bool
 pub ai6::station::node::trust::TrustConfig::headquarters_grant: bool
 pub ai6::station::node::trust::TrustConfig::headquarters_stations: alloc::vec::Vec<alloc::string::String>
+pub ai6::station::node::trust::TrustConfig::shares: core::option::Option<ai6::station::share::Shares>
 pub ai6::station::node::trust::TrustConfig::source: alloc::sync::Arc<dyn ai6::station::node::trust::Source>
 pub ai6::station::node::trust::TrustConfig::state_dir: std::path::PathBuf
 pub ai6::station::node::trust::TrustConfig::station: alloc::string::String
@@ -17951,6 +17960,7 @@ pub fn ai6::station::node::trust::TrustConfig::headquarters_any(self, bool) -> S
 pub fn ai6::station::node::trust::TrustConfig::headquarters_grant(self, bool) -> Self
 pub fn ai6::station::node::trust::TrustConfig::headquarters_stations(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::station::node::trust::TrustConfig::new(impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<alloc::string::String>, alloc::sync::Arc<dyn ai6::station::node::trust::Source>) -> Self
+pub fn ai6::station::node::trust::TrustConfig::shares(self, ai6::station::share::Shares) -> Self
 pub fn ai6::station::node::trust::TrustConfig::strangers_kept(self, usize) -> Self
 pub const ai6::station::node::trust::CACHE_FILE: &str
 pub const ai6::station::node::trust::DEFAULT_CLOCK_SKEW: f64
@@ -18523,6 +18533,7 @@ pub fn ai6::station::server::StationConfigBuilder::resources_every(self, core::t
 pub fn ai6::station::server::StationConfigBuilder::roles(self, impl core::iter::traits::collect::IntoIterator<Item = ai6::station::server::StationRole>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::safe_house_hygiene(self, ai6::station::safehouse::SafeHouseHygiene) -> Self
 pub fn ai6::station::server::StationConfigBuilder::sealing_dir(self, impl core::convert::Into<std::path::PathBuf>) -> Self
+pub fn ai6::station::server::StationConfigBuilder::shares(self, ai6::station::share::Shares) -> Self
 pub fn ai6::station::server::StationConfigBuilder::state_dir(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::terminal(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::theater(self, ai6::directorates::m::theaters::Theater) -> Self
@@ -18544,6 +18555,50 @@ pub async fn ai6::station::server::serve_with_config_dir_and_capacity<F>(core::n
 pub async fn ai6::station::server::serve_with_options<F>(ai6::station::server::ServeConfig, F) -> core::io::error::Result<()> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
 pub async fn ai6::station::server::serve_with_plugins<F>(core::net::socket_addr::SocketAddr, &[std::path::PathBuf], F) -> core::io::error::Result<()> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
 pub async fn ai6::station::server::serve_with_plugins_and_capacity<F>(core::net::socket_addr::SocketAddr, &[std::path::PathBuf], usize, F) -> core::io::error::Result<()> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
+pub mod ai6::station::share
+pub enum ai6::station::share::Asked
+pub ai6::station::share::Asked::Checkout
+pub ai6::station::share::Asked::Checkout::path: alloc::string::String
+pub ai6::station::share::Asked::Kept
+pub ai6::station::share::Asked::Kept::operation: alloc::string::String
+pub ai6::station::share::Asked::Kept::push: bool
+pub struct ai6::station::share::Folders
+pub ai6::station::share::Folders::read: alloc::vec::Vec<std::path::PathBuf>
+pub ai6::station::share::Folders::write: alloc::vec::Vec<std::path::PathBuf>
+pub struct ai6::station::share::Lend
+impl ai6::station::share::Lend
+pub fn ai6::station::share::Lend::address(&self) -> &str
+pub fn ai6::station::share::Lend::protocols(&self) -> &'static str
+pub fn ai6::station::share::Lend::said(&self, &str) -> alloc::string::String
+pub struct ai6::station::share::Pipe
+impl ai6::station::share::Pipe
+pub fn ai6::station::share::Pipe::endpoint(&self) -> &str
+pub fn ai6::station::share::Pipe::open(alloc::sync::Arc<dyn bohio_client::Open>, &str, bohio_proto::git::Service, alloc::string::String, core::time::Duration) -> core::io::error::Result<Self>
+impl core::ops::drop::Drop for ai6::station::share::Pipe
+pub fn ai6::station::share::Pipe::drop(&mut self)
+pub struct ai6::station::share::Share
+pub ai6::station::share::Share::operation: alloc::string::String
+pub ai6::station::share::Share::path: std::path::PathBuf
+pub ai6::station::share::Share::stations: alloc::vec::Vec<alloc::string::String>
+pub struct ai6::station::share::Shares(_)
+impl ai6::station::share::Shares
+pub fn ai6::station::share::Shares::folders(&self, &str) -> ai6::station::share::Folders
+pub fn ai6::station::share::Shares::grant(&self, &str) -> core::option::Option<bohio::policy::Grant>
+pub fn ai6::station::share::Shares::kept(&self) -> core::option::Option<std::path::PathBuf>
+pub fn ai6::station::share::Shares::make_kept(&self)
+pub fn ai6::station::share::Shares::new(impl core::convert::Into<std::path::PathBuf>) -> Self
+pub fn ai6::station::share::Shares::set(&self, alloc::vec::Vec<ai6::station::share::Share>)
+impl core::cmp::Eq for ai6::station::share::Shares
+impl core::cmp::PartialEq for ai6::station::share::Shares
+pub fn ai6::station::share::Shares::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ai6::station::share::Shares
+pub fn ai6::station::share::Shares::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::station::share::Sharing
+impl ai6::station::share::Sharing
+pub fn ai6::station::share::Sharing::lend(&self, &str, &ai6::station::share::Asked) -> core::result::Result<ai6::station::share::Lend, alloc::string::String>
+pub fn ai6::station::share::Sharing::new(alloc::sync::Arc<dyn ai6::station::node::theater::StationNodes>, impl core::convert::Into<alloc::string::String>, ai6::station::share::Shares) -> Self
+pub fn ai6::station::share::repository_of(&std::path::Path) -> core::option::Option<alloc::string::String>
+pub fn ai6::station::share::stream(&str, &str, impl alloc::io::read::Read + core::marker::Send + 'static, &mut impl core::io::write::Write, &mut impl core::io::write::Write) -> core::io::error::Result<i32>
 pub mod ai6::station::sign_in
 pub enum ai6::station::sign_in::Made
 pub ai6::station::sign_in::Made::Keys(ai6::directorates::q::sign_in::SignedIn)
@@ -20586,6 +20641,7 @@ pub ai6::wire::CheckIn::fetching_checkouts: alloc::vec::Vec<alloc::string::Strin
 pub ai6::wire::CheckIn::found_libraries: alloc::vec::Vec<ai6::providers::FoundLibrary>
 pub ai6::wire::CheckIn::head_of_station: core::option::Option<ai6::directorates::registry::logbook::StationReport>
 pub ai6::wire::CheckIn::intake_non_default: alloc::vec::Vec<ai6_diptel::station::SettingsNotice>
+pub ai6::wire::CheckIn::lent_checkouts: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::wire::CheckIn::models: alloc::vec::Vec<ai6::wire::ModelFound>
 pub ai6::wire::CheckIn::node: core::option::Option<ai6::wire::NodeReport>
 pub ai6::wire::CheckIn::operation_policies: core::option::Option<alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::placement::OperationPolicy>>
@@ -26920,6 +26976,7 @@ pub fn ai6::station::server::StationConfigBuilder::resources_every(self, core::t
 pub fn ai6::station::server::StationConfigBuilder::roles(self, impl core::iter::traits::collect::IntoIterator<Item = ai6::station::server::StationRole>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::safe_house_hygiene(self, ai6::station::safehouse::SafeHouseHygiene) -> Self
 pub fn ai6::station::server::StationConfigBuilder::sealing_dir(self, impl core::convert::Into<std::path::PathBuf>) -> Self
+pub fn ai6::station::server::StationConfigBuilder::shares(self, ai6::station::share::Shares) -> Self
 pub fn ai6::station::server::StationConfigBuilder::state_dir(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::terminal(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::theater(self, ai6::directorates::m::theaters::Theater) -> Self
