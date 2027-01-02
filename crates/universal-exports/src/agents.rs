@@ -24,9 +24,11 @@ use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
+use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::answer::{Input, answer};
 use crate::{
     ApiError, Gateway, GatewayError, authorize_operation_action, bearer,
     ensure_operation_registered, resolve_user, resource_action_allowed, unix_timestamp,
@@ -375,7 +377,7 @@ pub(crate) async fn lift_hold(
     headers: HeaderMap,
     Path((operation_id, agent)): Path<(String, String)>,
     axum::extract::Query(query): axum::extract::Query<HoldQuery>,
-) -> Result<Json<RosterHold>, ApiError> {
+) -> Result<Response, ApiError> {
     valid_agent(&agent)?;
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation_id = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
@@ -420,7 +422,7 @@ pub(crate) async fn lift_hold(
             .map_err(|_| ApiError::internal())?
             .map_err(|_| ApiError::internal())?
             .unwrap_or(current);
-    Ok(Json(lifted))
+    Ok(answer(&headers, &lifted))
 }
 
 /// The query of `GET .../agents/scorecard`.
@@ -575,8 +577,8 @@ pub(crate) async fn lower(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, agent)): Path<(String, String)>,
-    Json(request): Json<LowerClearance>,
-) -> Result<Json<ClearanceGrant>, ApiError> {
+    Input(request): Input<LowerClearance>,
+) -> Result<Response, ApiError> {
     valid_agent(&agent)?;
     let reason = request.reason.trim().to_owned();
     if ai6_diptel::from_word::<ai6::directorates::m::roster::ClearanceLevel>(&request.clearance)
@@ -642,7 +644,7 @@ pub(crate) async fn lower(
     .await
     .map_err(|_| ApiError::internal())?
     .map_err(|_| ApiError::internal())?;
-    Ok(Json(grant))
+    Ok(answer(&headers, &grant))
 }
 
 /// `DELETE /v1/user/operations/{operation_id}/agents/{agent}/clearance`: removes the Agent's
@@ -651,7 +653,7 @@ pub(crate) async fn restore(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, agent)): Path<(String, String)>,
-) -> Result<Json<ClearanceGrant>, ApiError> {
+) -> Result<Response, ApiError> {
     valid_agent(&agent)?;
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation_id = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
@@ -689,7 +691,7 @@ pub(crate) async fn restore(
     .map_err(|_| ApiError::internal())?
     .map_err(|_| ApiError::internal())?
     .ok_or_else(|| ApiError::from(GatewayError::NotFound))?;
-    Ok(Json(removed))
+    Ok(answer(&headers, &removed))
 }
 
 #[cfg(test)]

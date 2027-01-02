@@ -23,8 +23,18 @@ pub const AUTOMATIC: &str = "m";
 
 /// An Agent, or one of its routes, out of use in one Operation.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct RosterHold {
     /// The Operation it applies to.
     pub operation: String,

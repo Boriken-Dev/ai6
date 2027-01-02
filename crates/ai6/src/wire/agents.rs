@@ -1,10 +1,12 @@
 //! What a person sends to hold an Agent's clearance down.
 
+use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 
 /// The body of `PUT .../agents/{agent}/clearance`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct LowerClearance {
     /// `desk`, `field` or `00`: the most the Agent may work at.
     pub clearance: String,
