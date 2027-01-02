@@ -20,9 +20,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ai6::guatiao::library::ProviderError;
-use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
+use ai6::guatiao::{FromValue, Provider, Schema, ToValue};
 use ai6::source_http::{
-    self, SourceHttp, Vendor, encode_segment, failure, header, next_link, read_json,
+    self, SourceHttp, Vendor, bad_value, client_config, encode_segment, endpoint_url, failure,
+    https_page, read_json, settled_batch,
 };
 use ai6::wire::times::moment;
 use ai6::{
@@ -195,22 +196,11 @@ impl Github {
         if settings.token_env.trim().is_empty() {
             return Err("token_env must name an environment variable".to_owned());
         }
-        let api = Url::parse(settings.api_url.trim_end_matches('/'))
-            .map_err(|e| format!("api_url: {e}"))?;
-        let loopback = matches!(api.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if api.scheme() != "https" && !(api.scheme() == "http" && loopback) {
-            return Err("api_url must be https (http only on a loopback address)".to_owned());
-        }
+        let api = endpoint_url("api_url", &settings.api_url)?;
         if let Some(board) = &settings.board_url {
             https_page(board).map_err(|e| format!("board_url: {e}"))?;
         }
-        let config = ureq::config::Config::builder()
-            .timeout_global(Some(Duration::from_secs(
-                settings.request_timeout_secs.get(),
-            )))
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .build();
+        let config = client_config(Duration::from_secs(settings.request_timeout_secs.get()));
         // The system's proxy and trust; `ca_file` adds a deployment's own authorities to the trust.
         let network = match &settings.ca_file {
             Some(ca_file) => ai6::http::Network::trusting_file(ca_file)?,
@@ -320,57 +310,53 @@ impl Github {
         Ok(response)
     }
 
-    fn get(
-        &self,
-        url: &str,
-        query: &[(&str, String)],
-    ) -> Result<source_http::Response, ProviderError> {
-        self.call("GET", url, query, None::<&()>)
-    }
-
     fn get_json<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         query: &[(&str, String)],
     ) -> Result<T, ProviderError> {
-        read_json(self.get(url, query)?)
+        read_json(self.call("GET", url, query, None::<&()>)?)
     }
 
     fn check(&self, response: &source_http::Response) -> Result<(), ProviderError> {
-        let status = response.status().as_u16();
-        let headers = response.headers();
-        match status {
-            200..=299 => Ok(()),
-            429 => {
-                let wait = self.http.rate_limited(headers);
-                Err(failure(&format!(
-                    "GitHub rate limit reached; retry after {wait}s"
-                )))
-            }
-            403 if self.http.quota_exhausted(headers) => Err(failure(&format!(
+        self.http.check(response, |status, headers| match status {
+            403 if self.http.quota_exhausted(headers) => Some(format!(
                 "GitHub rate limit exhausted; the quota resets at {}",
                 self.http
                     .quota_reset(headers)
                     .and_then(|at| at.parse().ok())
                     .map_or_else(|| "a time it does not say".to_owned(), moment)
-            ))),
-            401 | 403 => Err(failure(&format!(
+            )),
+            401 | 403 => Some(format!(
                 "GitHub refused the token in {}",
                 self.settings.token_env
-            ))),
+            )),
             // A private repository answers 404, not 401, to a request with no token.
-            404 if self.token().is_none() => Err(failure(&format!(
+            404 if self.token().is_none() => Some(format!(
                 "GitHub does not show this repository or issue without a token: \
                  set the environment variable {}",
                 self.settings.token_env
-            ))),
-            404 => Err(failure(
-                "GitHub does not show this repository or issue to the token",
             )),
-            410 => Err(failure("GitHub has issues disabled for this repository")),
-            422 => Err(failure("GitHub rejected the request as invalid")),
-            other => Err(failure(&format!("GitHub answered status {other}"))),
-        }
+            404 => Some("GitHub does not show this repository or issue to the token".to_owned()),
+            410 => Some("GitHub has issues disabled for this repository".to_owned()),
+            422 => Some("GitHub rejected the request as invalid".to_owned()),
+            _ => None,
+        })
+    }
+
+    fn pages<T: serde::de::DeserializeOwned>(
+        &self,
+        url: &str,
+        query: &[(&str, String)],
+    ) -> Result<(Vec<T>, bool), ProviderError> {
+        self.http.link_pages(
+            &self.api,
+            url,
+            query,
+            self.settings.max_pages.get(),
+            |url, query| self.call("GET", url, query, None::<&()>),
+            |_| true,
+        )
     }
 
     fn issues_url(&self) -> String {
@@ -406,15 +392,13 @@ impl Github {
         {
             return Ok(capabilities.clone());
         }
-        let response = self.get(
+        let response = self.call(
+            "GET",
             &self.endpoint(&format!("/repos/{}", self.settings.repo)),
             &[],
+            None::<&()>,
         )?;
-        let scopes = response
-            .headers()
-            .get("x-oauth-scopes")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
+        let scopes = source_http::header(response.headers(), "x-oauth-scopes").map(str::to_owned);
         let repo: RepoDto = read_json(response)?;
         let archived = repo.archived.unwrap_or(false);
         let visibility = match repo.private {
@@ -422,28 +406,11 @@ impl Github {
             Some(false) => "public",
             None => "unknown",
         };
-        let mut labels = Vec::new();
-        let mut url = self.endpoint(&format!("/repos/{}/labels", self.settings.repo));
-        let mut first = true;
-        for _ in 0..self.settings.max_pages.get() {
-            let response = self.get(
-                &url,
-                &if first {
-                    vec![("per_page", self.settings.page_size.to_string())]
-                } else {
-                    Vec::new()
-                },
-            )?;
-            first = false;
-            let next = next_link(header(response.headers(), "link"))
-                .filter(|next| same_origin(next, &self.api));
-            let page: Vec<LabelDto> = read_json(response)?;
-            labels.extend(page.into_iter().map(|label| label.name));
-            match next {
-                Some(next) => url = next,
-                None => break,
-            }
-        }
+        let (labels, _) = self.pages::<LabelDto>(
+            &self.endpoint(&format!("/repos/{}/labels", self.settings.repo)),
+            &[("per_page", self.settings.page_size.to_string())],
+        )?;
+        let labels = labels.into_iter().map(|label| label.name).collect();
         let writes = !archived && token_writes(scopes.as_deref(), visibility);
         let capabilities = TrackerCapabilities {
             comment: writes,
@@ -487,20 +454,13 @@ impl Github {
             .user
             .map(|user| user.login)
     }
-
-    fn unsupported(what: &str, can: &str) -> ProviderError {
-        ProviderError::new(
-            Status::GUATIAO_ERR_UNSUPPORTED,
-            &format!("GitHub cannot {what}; it can {can}"),
-        )
-    }
 }
 
 impl TryFrom<Settings> for Github {
     type Error = ProviderError;
 
     fn try_from(settings: Settings) -> Result<Self, Self::Error> {
-        Self::new(settings).map_err(|e| ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, &e))
+        Self::new(settings).map_err(|e| bad_value(&e))
     }
 }
 
@@ -527,27 +487,11 @@ impl Github {
             query.push(("since", since.to_owned()));
         }
 
-        let mut items = Vec::new();
-        let mut url = self.issues_url();
-        let mut first = true;
-        let mut more = false;
-        for _ in 0..self.settings.max_pages.get() {
-            let response = self.get(&url, if first { &query } else { &[] })?;
-            first = false;
-            let next = next_link(header(response.headers(), "link"))
-                .filter(|next| same_origin(next, &self.api));
-            let exhausted = self.http.quota_exhausted(response.headers());
-            let page: Vec<IssueDto> = read_json(response)?;
-            items.extend(
-                page.into_iter()
-                    .map(|issue| item_of(&self.settings.repo, issue)),
-            );
-            more = next.is_some();
-            match next {
-                Some(next) if !exhausted => url = next,
-                _ => break,
-            }
-        }
+        let (issues, more) = self.pages::<IssueDto>(&self.issues_url(), &query)?;
+        let items = issues
+            .into_iter()
+            .map(|issue| item_of(&self.settings.repo, issue))
+            .collect();
         Ok((items, more))
     }
 }
@@ -595,12 +539,14 @@ impl Source for Github {
     }
 
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
-        self.http.clear_rate_limit();
-        self.changed_batch(request)
-            .or_else(|error| match self.http.take_rate_limit() {
-                None => Err(error),
-                Some(wait) => Ok(SourceBatch::rate_limited(wait)),
-            })
+        self.http.poll(|| {
+            settled_batch(
+                request.cursor,
+                |c| settled_cursor(c, self.settings.settling_secs),
+                |a, b| a > b,
+                |from| self.changed_issues(from),
+            )
+        })
     }
 
     fn board_url(&self) -> Result<Option<String>, ProviderError> {
@@ -635,36 +581,6 @@ impl Source for Github {
     }
 }
 
-impl Github {
-    /// The items that changed since the request's cursor; a rate limit is an error here.
-    fn changed_batch(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
-        let since = request.cursor.as_deref().map(|cursor| {
-            settled_cursor(cursor, self.settings.settling_secs).unwrap_or_else(|| cursor.to_owned())
-        });
-        let (mut items, more) = self.changed_issues(since.as_deref())?;
-        // Pages filled by what the margin repeats would keep every poll from what follows them.
-        if more
-            && since != request.cursor
-            && !items
-                .iter()
-                .any(|item| Some(item.updated.as_str()) > request.cursor.as_deref())
-        {
-            items = self.changed_issues(request.cursor.as_deref())?.0;
-        }
-        // What the margin repeats is older than the cursor, which never moves back for it.
-        let cursor = items
-            .iter()
-            .map(|item| item.updated.clone())
-            .chain(request.cursor)
-            .max();
-        Ok(SourceBatch {
-            items,
-            cursor,
-            retry_after_secs: None,
-        })
-    }
-}
-
 /// The variables the `gh` command line tool reads its token from, beside the one configured.
 const CLI_TOKEN_VARIABLES: [&str; 4] = [
     "GITHUB_TOKEN",
@@ -674,33 +590,11 @@ const CLI_TOKEN_VARIABLES: [&str; 4] = [
 ];
 
 impl Github {
-    fn listed<T: serde::de::DeserializeOwned>(
-        &self,
-        url: &str,
-        query: &[(&str, String)],
-    ) -> Result<Vec<T>, ProviderError> {
-        let mut url = url.to_owned();
-        let mut first = true;
-        let mut items = Vec::new();
-        for _ in 0..self.settings.max_pages.get() {
-            let response = self.get(&url, if first { query } else { &[] })?;
-            first = false;
-            let next = next_link(header(response.headers(), "link"))
-                .filter(|next| same_origin(next, &self.api));
-            items.extend(read_json::<Vec<T>>(response)?);
-            match next {
-                Some(next) => url = next,
-                None => break,
-            }
-        }
-        Ok(items)
-    }
-
     /// The pull requests the issue's timeline names that were merged into `branch` and close
     /// the issue by their title or body, or by being the commit that closed it.
     fn merged_pulls(&self, number: u64, branch: &str) -> Result<Vec<Landing>, ProviderError> {
         let repo = &self.settings.repo;
-        let events: Vec<TimelineEventDto> = self.listed(
+        let (events, _) = self.pages::<TimelineEventDto>(
             &format!("{}/timeline", self.issue_url(number)),
             &[("per_page", self.settings.page_size.to_string())],
         )?;
@@ -785,8 +679,8 @@ impl Github {
         if let Some(since) = since {
             query.push(("since", since.to_owned()));
         }
-        let commits: Vec<CommitDto> =
-            self.listed(&self.endpoint(&format!("/repos/{repo}/commits")), &query)?;
+        let (commits, _) =
+            self.pages::<CommitDto>(&self.endpoint(&format!("/repos/{repo}/commits")), &query)?;
         Ok(commits
             .into_iter()
             .filter(|commit| ai6::closes_issue(&commit.commit.message, repo, number))
@@ -858,86 +752,77 @@ impl Tracker for Github {
             if let Some(since) = &request.since {
                 query.push(("since", since.clone()));
             }
-            let mut url = self.endpoint(&format!("/repos/{}/{path}", self.settings.repo));
-            let mut first = true;
-            for _ in 0..self.settings.max_pages.get() {
-                let response = self.get(&url, if first { &query } else { &[] })?;
-                first = false;
-                let next = next_link(header(response.headers(), "link"))
-                    .filter(|next| same_origin(next, &self.api));
-                let page: Vec<CommentDto> = read_json(response)?;
-                for comment in page {
-                    if let Some(updated) = comment.updated_at.as_deref()
-                        && cursor.as_deref().is_none_or(|current| updated > current)
-                    {
-                        cursor = Some(updated.to_owned());
-                    }
-                    let parent = if review {
-                        comment.pull_request_url.as_deref()
-                    } else {
-                        comment.issue_url.as_deref()
-                    };
-                    let Some(number) = parent.and_then(trailing_number) else {
-                        continue;
-                    };
-                    if !wanted.contains(&number) {
-                        continue;
-                    }
-                    let login = comment.user.map(|user| user.login).unwrap_or_default();
-                    let association = comment.author_association.as_deref().unwrap_or_default();
-                    let permitted = self
+            let (page, _) = self.pages::<CommentDto>(
+                &self.endpoint(&format!("/repos/{}/{path}", self.settings.repo)),
+                &query,
+            )?;
+            for comment in page {
+                if let Some(updated) = comment.updated_at.as_deref()
+                    && cursor.as_deref().is_none_or(|current| updated > current)
+                {
+                    cursor = Some(updated.to_owned());
+                }
+                let parent = if review {
+                    comment.pull_request_url.as_deref()
+                } else {
+                    comment.issue_url.as_deref()
+                };
+                let Some(number) = parent.and_then(trailing_number) else {
+                    continue;
+                };
+                if !wanted.contains(&number) {
+                    continue;
+                }
+                let login = comment.user.map(|user| user.login).unwrap_or_default();
+                let association = comment.author_association.as_deref().unwrap_or_default();
+                let permitted = self
+                    .settings
+                    .reply_associations
+                    .iter()
+                    .any(|allowed| allowed.eq_ignore_ascii_case(association))
+                    || self
                         .settings
-                        .reply_associations
+                        .reply_authors
                         .iter()
-                        .any(|allowed| allowed.eq_ignore_ascii_case(association))
-                        || self
-                            .settings
-                            .reply_authors
-                            .iter()
-                            .any(|allowed| allowed.eq_ignore_ascii_case(&login))
-                        || issue_authors
-                            .entry(number)
-                            .or_insert_with(|| self.author_of(number))
-                            .as_deref()
-                            .is_some_and(|author| author.eq_ignore_ascii_case(&login));
-                    let id = comment.id.to_string();
-                    let mut body = comment.body.unwrap_or_default();
-                    // By the marker alone: the token may be a person's, whose replies count. A
-                    // review comment has no marker, so the token's own are skipped by default.
-                    let marked = body.contains(MARKER_PREFIX);
-                    let own = marked
-                        || (review
-                            && self.settings.ignore_own_review_comments
-                            && self
-                                .token_login()
-                                .is_some_and(|me| me.eq_ignore_ascii_case(&login)));
-                    if review && let Some(file) = comment.path {
-                        let line = comment.line.or(comment.original_line);
-                        let place = match line {
-                            Some(line) => format!("{file}:{line}"),
-                            None => file,
-                        };
-                        body = format!("On {place}:\n{body}");
-                    }
-                    replies.push(Reply {
-                        id: if review {
-                            format!("{REVIEW_ID_PREFIX}{id}")
-                        } else {
-                            id
-                        },
-                        item: format!("{}#{number}", self.settings.repo),
-                        author_id: login.clone(),
-                        author: login,
-                        permitted,
-                        own,
-                        body,
-                        created: comment.created_at.unwrap_or_default(),
-                    });
+                        .any(|allowed| allowed.eq_ignore_ascii_case(&login))
+                    || issue_authors
+                        .entry(number)
+                        .or_insert_with(|| self.author_of(number))
+                        .as_deref()
+                        .is_some_and(|author| author.eq_ignore_ascii_case(&login));
+                let id = comment.id.to_string();
+                let mut body = comment.body.unwrap_or_default();
+                // By the marker alone: the token may be a person's, whose replies count. A
+                // review comment has no marker, so the token's own are skipped by default.
+                let marked = body.contains(MARKER_PREFIX);
+                let own = marked
+                    || (review
+                        && self.settings.ignore_own_review_comments
+                        && self
+                            .token_login()
+                            .is_some_and(|me| me.eq_ignore_ascii_case(&login)));
+                if review && let Some(file) = comment.path {
+                    let line = comment.line.or(comment.original_line);
+                    let place = match line {
+                        Some(line) => format!("{file}:{line}"),
+                        None => file,
+                    };
+                    body = format!("On {place}:\n{body}");
                 }
-                match next {
-                    Some(next) => url = next,
-                    None => break,
-                }
+                replies.push(Reply {
+                    id: if review {
+                        format!("{REVIEW_ID_PREFIX}{id}")
+                    } else {
+                        id
+                    },
+                    item: format!("{}#{number}", self.settings.repo),
+                    author_id: login.clone(),
+                    author: login,
+                    permitted,
+                    own,
+                    body,
+                    created: comment.created_at.unwrap_or_default(),
+                });
             }
         }
         replies.sort_by(|a, b| a.created.cmp(&b.created));
@@ -1076,7 +961,7 @@ impl Tracker for Github {
     fn update(&self, update: TrackerUpdate) -> Result<(), ProviderError> {
         let number = self.number(&update.item)?;
         if update.transition.is_some() {
-            return Err(Self::unsupported(
+            return Err(self.http.unsupported(
                 "make a workflow transition",
                 "set the state to open or closed",
             ));
@@ -1168,10 +1053,9 @@ impl Tracker for Github {
     fn create(&self, spec: IssueSpec) -> Result<TrackerIssue, ProviderError> {
         let capabilities = self.repo_capabilities()?;
         if !capabilities.create {
-            return Err(Self::unsupported(
-                "create issues here",
-                "read and comment on them",
-            ));
+            return Err(self
+                .http
+                .unsupported("create issues here", "read and comment on them"));
         }
         let parent = spec
             .parent
@@ -1215,7 +1099,7 @@ impl Tracker for Github {
 
     fn link(&self, link: TrackerLink) -> Result<(), ProviderError> {
         self.number(&link.from)?;
-        Err(Self::unsupported(
+        Err(self.http.unsupported(
             "link issues",
             "name an issue in a comment, which GitHub turns into a link",
         ))
@@ -1460,10 +1344,6 @@ fn issue_of(repo: &str, issue: IssueDto) -> TrackerIssue {
     }
 }
 
-fn bad_value(message: &str) -> ProviderError {
-    ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, message)
-}
-
 fn item_of(repo: &str, issue: IssueDto) -> SourceItem {
     let number = issue.number;
     SourceItem {
@@ -1481,24 +1361,6 @@ fn item_of(repo: &str, issue: IssueDto) -> SourceItem {
         code_tag: Some("gh".to_owned()),
         event: None,
     }
-}
-
-/// Pagination links must stay on the API origin, so the token is never sent elsewhere.
-fn same_origin(candidate: &str, api: &Url) -> bool {
-    Url::parse(candidate).is_ok_and(|url| url.origin() == api.origin())
-}
-
-/// Checks that a configured page is a plain `https` address with a host and no credentials.
-fn https_page(text: &str) -> Result<(), String> {
-    let url = Url::parse(text).map_err(|error| error.to_string())?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err("must be an https address without credentials".to_owned());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1617,15 +1479,8 @@ api_url = \"{odd}\""
 
     #[test]
     fn link_headers_yield_the_next_page() {
-        let header = r#"<https://api.github.com/x?page=2>; rel="next", <https://api.github.com/x?page=9>; rel="last""#;
         assert_eq!(
-            next_link(Some(header)).as_deref(),
-            Some("https://api.github.com/x?page=2")
-        );
-        assert_eq!(next_link(Some(r#"<https://a/x>; rel="last""#)), None);
-        assert_eq!(next_link(None), None);
-        assert_eq!(
-            next_link(Some(
+            source_http::next_link(Some(
                 include_str!("../tests/fixtures/issues_page2.link").trim()
             ))
             .as_deref(),
@@ -1695,12 +1550,5 @@ board_url = \"{bad}\""
                 "{bad}"
             );
         }
-    }
-
-    #[test]
-    fn pagination_never_leaves_the_api_origin() {
-        let api = Url::parse("https://api.github.com").unwrap();
-        assert!(same_origin("https://api.github.com/repos?page=2", &api));
-        assert!(!same_origin("https://evil.example/repos?page=2", &api));
     }
 }

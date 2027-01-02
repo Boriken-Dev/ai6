@@ -20,9 +20,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ai6::guatiao::library::ProviderError;
-use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
+use ai6::guatiao::{FromValue, Provider, Schema, ToValue};
 use ai6::source_http::{
-    self, SourceHttp, Vendor, encode_segment, failure, header, next_link, read_json,
+    self, SourceHttp, Vendor, bad_value, client_config, encode_segment, endpoint_url, failure,
+    https_page, paginate, read_json, settled_batch,
 };
 use ai6::{
     IssueSpec, LANDING_CLOSED_COMPLETED, LANDING_COMMIT, LANDING_MERGED_PULL, LandedAnswer,
@@ -170,22 +171,11 @@ impl Gitlab {
         if settings.token_env.trim().is_empty() {
             return Err("token_env must name an environment variable".to_owned());
         }
-        let api = Url::parse(settings.api_url.trim_end_matches('/'))
-            .map_err(|e| format!("api_url: {e}"))?;
-        let loopback = matches!(api.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if api.scheme() != "https" && !(api.scheme() == "http" && loopback) {
-            return Err("api_url must be https (http only on a loopback address)".to_owned());
-        }
+        let api = endpoint_url("api_url", &settings.api_url)?;
         if let Some(board) = &settings.board_url {
             https_page(board).map_err(|e| format!("board_url: {e}"))?;
         }
-        let config = ureq::config::Config::builder()
-            .timeout_global(Some(Duration::from_secs(
-                settings.request_timeout_secs.get(),
-            )))
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .build();
+        let config = client_config(Duration::from_secs(settings.request_timeout_secs.get()));
         // The system's proxy and trust; `ca_file` adds a deployment's own authorities to the trust.
         let network = match &settings.ca_file {
             Some(ca_file) => ai6::http::Network::trusting_file(ca_file)?,
@@ -273,53 +263,34 @@ impl Gitlab {
         Ok(response)
     }
 
-    fn get(
-        &self,
-        url: &str,
-        query: &[(&str, String)],
-    ) -> Result<source_http::Response, ProviderError> {
-        self.call("GET", url, query, None::<&()>)
-    }
-
     fn get_json<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         query: &[(&str, String)],
     ) -> Result<T, ProviderError> {
-        read_json(self.get(url, query)?)
+        read_json(self.call("GET", url, query, None::<&()>)?)
     }
 
     fn check(&self, response: &source_http::Response) -> Result<(), ProviderError> {
-        let status = response.status().as_u16();
-        let headers = response.headers();
-        match status {
-            200..=299 => Ok(()),
-            429 => {
-                let wait = self.http.rate_limited(headers);
-                Err(failure(&format!(
-                    "GitLab rate limit reached; retry after {wait}s"
-                )))
-            }
-            401 => Err(failure(&format!(
+        self.http.check(response, |status, _| match status {
+            401 => Some(format!(
                 "GitLab refused the token in {}",
                 self.settings.token_env
-            ))),
-            403 => Err(failure(&format!(
+            )),
+            403 => Some(format!(
                 "GitLab does not let the token in {} do this",
                 self.settings.token_env
-            ))),
+            )),
             // A private project answers 404, not 401, to a request with no token.
-            404 if self.token().is_none() => Err(failure(&format!(
+            404 if self.token().is_none() => Some(format!(
                 "GitLab does not show this project or issue without a token: \
                  set the environment variable {}",
                 self.settings.token_env
-            ))),
-            404 => Err(failure(
-                "GitLab does not show this project or issue to the token",
             )),
-            400 | 422 => Err(failure("GitLab rejected the request as invalid")),
-            other => Err(failure(&format!("GitLab answered status {other}"))),
-        }
+            404 => Some("GitLab does not show this project or issue to the token".to_owned()),
+            400 | 422 => Some("GitLab rejected the request as invalid".to_owned()),
+            _ => None,
+        })
     }
 
     fn project_url(&self) -> String {
@@ -365,28 +336,16 @@ impl Gitlab {
         &self,
         url: &str,
         query: &[(&str, String)],
-        mut keep_going: impl FnMut(&[T]) -> bool,
+        keep_going: impl FnMut(&[T]) -> bool,
     ) -> Result<(Vec<T>, bool), ProviderError> {
-        let mut url = url.to_owned();
-        let mut first = true;
-        let mut items = Vec::new();
-        let mut more = false;
-        for _ in 0..self.settings.max_pages.get() {
-            let response = self.get(&url, if first { query } else { &[] })?;
-            first = false;
-            let next = next_link(header(response.headers(), "link"))
-                .filter(|next| same_origin(next, &self.api));
-            let exhausted = self.http.quota_exhausted(response.headers());
-            let page: Vec<T> = read_json(response)?;
-            let go_on = keep_going(&page);
-            items.extend(page);
-            more = next.is_some();
-            match next {
-                Some(next) if go_on && !exhausted => url = next,
-                _ => break,
-            }
-        }
-        Ok((items, more))
+        self.http.link_pages(
+            &self.api,
+            url,
+            query,
+            self.settings.max_pages.get(),
+            |url, query| self.call("GET", url, query, None::<&()>),
+            keep_going,
+        )
     }
 
     /// Whether the credential may write: a personal, project or group access token names its
@@ -545,20 +504,13 @@ impl Gitlab {
             _ => 0,
         }
     }
-
-    fn unsupported(what: &str, can: &str) -> ProviderError {
-        ProviderError::new(
-            Status::GUATIAO_ERR_UNSUPPORTED,
-            &format!("GitLab cannot {what}; it can {can}"),
-        )
-    }
 }
 
 impl TryFrom<Settings> for Gitlab {
     type Error = ProviderError;
 
     fn try_from(settings: Settings) -> Result<Self, Self::Error> {
-        Self::new(settings).map_err(|e| ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, &e))
+        Self::new(settings).map_err(|e| bad_value(&e))
     }
 }
 
@@ -617,8 +569,7 @@ impl Gitlab {
     /// The Markdown files directly under `directory`, by path; none when it does not exist.
     fn markdown_files(&self, directory: &str) -> Result<Vec<String>, ProviderError> {
         let url = format!("{}/repository/tree", self.project_url());
-        let mut files = Vec::new();
-        for page in 1_u32.. {
+        let (entries, _) = paginate(u64::MAX, 1_u32, |page| {
             let query = [
                 ("path", directory.to_owned()),
                 ("per_page", self.settings.page_size.to_string()),
@@ -626,20 +577,21 @@ impl Gitlab {
             ];
             let response = self.send("GET", &url, &query, None::<&()>)?;
             if response.status().as_u16() == 404 {
-                break;
+                return Ok((Vec::new(), None));
             }
             self.check(&response)?;
             let entries: Vec<TreeEntryDto> = read_json(response)?;
-            let count = entries.len();
-            files.extend(entries.into_iter().filter_map(|entry| {
+            let next =
+                (entries.len() >= self.settings.page_size.get() as usize).then_some(page + 1);
+            Ok((entries, next))
+        })?;
+        Ok(entries
+            .into_iter()
+            .filter_map(|entry| {
                 (entry.kind == "blob" && entry.path.to_ascii_lowercase().ends_with(".md"))
                     .then_some(entry.path)
-            }));
-            if count < self.settings.page_size.get() as usize {
-                break;
-            }
-        }
-        Ok(files)
+            })
+            .collect())
     }
 }
 
@@ -653,12 +605,14 @@ impl Source for Gitlab {
     }
 
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
-        self.http.clear_rate_limit();
-        self.changed_batch(request)
-            .or_else(|error| match self.http.take_rate_limit() {
-                None => Err(error),
-                Some(wait) => Ok(SourceBatch::rate_limited(wait)),
-            })
+        self.http.poll(|| {
+            settled_batch(
+                request.cursor,
+                |c| settled_cursor(c, self.settings.settling_secs),
+                |a, b| a > b,
+                |from| self.changed_issues(from),
+            )
+        })
     }
 
     fn board_url(&self) -> Result<Option<String>, ProviderError> {
@@ -685,36 +639,6 @@ impl Source for Gitlab {
                 .into_iter()
                 .collect(),
             credential_variables,
-        })
-    }
-}
-
-impl Gitlab {
-    /// The items that changed since the request's cursor; a rate limit is an error here.
-    fn changed_batch(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
-        let since = request.cursor.as_deref().map(|cursor| {
-            settled_cursor(cursor, self.settings.settling_secs).unwrap_or_else(|| cursor.to_owned())
-        });
-        let (mut items, more) = self.changed_issues(since.as_deref())?;
-        // Pages filled by what the margin repeats would keep every poll from what follows them.
-        if more
-            && since != request.cursor
-            && !items
-                .iter()
-                .any(|item| Some(item.updated.as_str()) > request.cursor.as_deref())
-        {
-            items = self.changed_issues(request.cursor.as_deref())?.0;
-        }
-        // What the margin repeats is older than the cursor, which never moves back for it.
-        let cursor = items
-            .iter()
-            .map(|item| item.updated.clone())
-            .chain(request.cursor)
-            .max();
-        Ok(SourceBatch {
-            items,
-            cursor,
-            retry_after_secs: None,
         })
     }
 }
@@ -972,7 +896,7 @@ impl Tracker for Gitlab {
     fn update(&self, update: TrackerUpdate) -> Result<(), ProviderError> {
         let iid = self.iid(&update.item)?;
         if update.transition.is_some() {
-            return Err(Self::unsupported(
+            return Err(self.http.unsupported(
                 "make a workflow transition",
                 "set the state to open or closed",
             ));
@@ -1031,10 +955,9 @@ impl Tracker for Gitlab {
     fn create(&self, spec: IssueSpec) -> Result<TrackerIssue, ProviderError> {
         let capabilities = self.project_capabilities()?;
         if !capabilities.create {
-            return Err(Self::unsupported(
-                "create issues here",
-                "read and comment on them",
-            ));
+            return Err(self
+                .http
+                .unsupported("create issues here", "read and comment on them"));
         }
         // Only an issue takes children, and a child is a task under it.
         let parent = match spec.parent.as_deref() {
@@ -1077,7 +1000,7 @@ impl Tracker for Gitlab {
         let from = self.iid(&link.from)?;
         let Some(to) = link.to.as_deref() else {
             if link.url.is_some() {
-                return Err(Self::unsupported(
+                return Err(self.http.unsupported(
                     "link an issue to an address",
                     "link two issues, or name the address in a comment",
                 ));
@@ -1376,10 +1299,6 @@ fn issue_of(project: &str, issue: IssueDto) -> TrackerIssue {
     }
 }
 
-fn bad_value(message: &str) -> ProviderError {
-    ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, message)
-}
-
 fn item_of(project: &str, issue: IssueDto) -> SourceItem {
     let iid = issue.iid;
     SourceItem {
@@ -1394,24 +1313,6 @@ fn item_of(project: &str, issue: IssueDto) -> SourceItem {
         code_tag: Some("gl".to_owned()),
         event: None,
     }
-}
-
-/// Pagination links must stay on the API origin, so the token is never sent elsewhere.
-fn same_origin(candidate: &str, api: &Url) -> bool {
-    Url::parse(candidate).is_ok_and(|url| url.origin() == api.origin())
-}
-
-/// Checks that a configured page is a plain `https` address with a host and no credentials.
-fn https_page(text: &str) -> Result<(), String> {
-    let url = Url::parse(text).map_err(|error| error.to_string())?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err("must be an https address without credentials".to_owned());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1519,17 +1420,6 @@ api_url = \"https://gitlab.example/api/v4\"",
     }
 
     #[test]
-    fn link_headers_yield_the_next_page() {
-        let header = r#"<https://gitlab.com/api/v4/x?page=2>; rel="next", <https://gitlab.com/api/v4/x?page=1>; rel="first""#;
-        assert_eq!(
-            next_link(Some(header)).as_deref(),
-            Some("https://gitlab.com/api/v4/x?page=2")
-        );
-        assert_eq!(next_link(Some(r#"<https://a/x>; rel="last""#)), None);
-        assert_eq!(next_link(None), None);
-    }
-
-    #[test]
     fn settings_reject_unknown_keys_bad_projects_and_insecure_apis() {
         assert!(Gitlab::from_settings("project = \"g/p\"").is_ok());
         assert!(Gitlab::from_settings("project = \"g/sub/p\"").is_ok());
@@ -1616,15 +1506,5 @@ board_url = \"http://gitlab.com/g\""
             elsewhere.web_project().as_deref(),
             Some("https://git.example.com/gitlab/g/p")
         );
-    }
-
-    #[test]
-    fn pagination_never_leaves_the_api_origin() {
-        let api = Url::parse("https://gitlab.com/api/v4").unwrap();
-        assert!(same_origin(
-            "https://gitlab.com/api/v4/projects?page=2",
-            &api
-        ));
-        assert!(!same_origin("https://evil.example/projects?page=2", &api));
     }
 }

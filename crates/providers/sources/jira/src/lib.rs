@@ -17,8 +17,11 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ai6::guatiao::library::ProviderError;
-use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
-use ai6::source_http::{self, SourceHttp, Vendor, failure, read_json};
+use ai6::guatiao::{FromValue, Provider, Schema, ToValue};
+use ai6::source_http::{
+    self, SourceHttp, Vendor, bad_value, client_config, endpoint_url, failure, https_page,
+    paginate, read_json, settled_batch,
+};
 use ai6::{
     IssueSpec, LANDING_CLOSED_COMPLETED, LandedAnswer, LandedRequest, Landing, PostedComment,
     Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceFacts, SourceItem, SourcePoll,
@@ -213,22 +216,11 @@ impl Jira {
         if settings.auth == Auth::Basic && settings.email_env.is_none() {
             return Err("auth = \"basic\" needs email_env (or use auth = \"bearer\")".to_owned());
         }
-        let site =
-            Url::parse(settings.site.trim_end_matches('/')).map_err(|e| format!("site: {e}"))?;
-        let loopback = matches!(site.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if site.scheme() != "https" && !(site.scheme() == "http" && loopback) {
-            return Err("site must be https (http only on a loopback address)".to_owned());
-        }
+        let site = endpoint_url("site", &settings.site)?;
         if let Some(board) = &settings.board_url {
             https_page(board).map_err(|e| format!("board_url: {e}"))?;
         }
-        let config = ureq::config::Config::builder()
-            .timeout_global(Some(Duration::from_secs(
-                settings.request_timeout_secs.get(),
-            )))
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .build();
+        let config = client_config(Duration::from_secs(settings.request_timeout_secs.get()));
         // The system's proxy and trust; `ca_file` adds a deployment's own authorities to the trust.
         let network = match &settings.ca_file {
             Some(ca_file) => ai6::http::Network::trusting_file(ca_file)?,
@@ -301,51 +293,35 @@ impl Jira {
         Ok(response)
     }
 
-    fn get(
-        &self,
-        url: &str,
-        query: &[(&str, String)],
-        rejected: &str,
-    ) -> Result<source_http::Response, ProviderError> {
-        self.call("GET", url, query, None::<&()>, rejected)
-    }
-
     fn get_json<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         query: &[(&str, String)],
         rejected: &str,
     ) -> Result<T, ProviderError> {
-        read_json(self.get(url, query, rejected)?)
+        read_json(self.call("GET", url, query, None::<&()>, rejected)?)
     }
 
     /// `rejected` is the message for a 400, which Jira gives for what was asked, not for who
     /// asked.
     fn check(&self, response: &source_http::Response, rejected: &str) -> Result<(), ProviderError> {
-        let status = response.status().as_u16();
-        match status {
-            200..=299 => Ok(()),
-            429 => {
-                let wait = self.http.rate_limited(response.headers());
-                Err(failure(&format!(
-                    "Jira rate limit reached; retry after {wait}s"
-                )))
-            }
-            401 | 403 => Err(failure(&format!(
+        self.http.check(response, |status, _| match status {
+            401 | 403 => Some(format!(
                 "Jira refused the credential in {}",
                 self.settings.token_env
-            ))),
+            )),
             // Cloud answers a refused credential on an issue with 404, not 401.
-            404 => Err(failure(&format!(
+            404 => Some(format!(
                 "Jira does not show this issue or endpoint to the credential in {}",
                 self.settings.token_env
-            ))),
-            410 => Err(failure(
-                "Jira has removed this API (check `deployment`: Cloud has no REST v2 search)",
             )),
-            400 => Err(failure(rejected)),
-            other => Err(failure(&format!("Jira answered status {other}"))),
-        }
+            410 => Some(
+                "Jira has removed this API (check `deployment`: Cloud has no REST v2 search)"
+                    .to_owned(),
+            ),
+            400 => Some(rejected.to_owned()),
+            _ => None,
+        })
     }
 
     /// The JQL for one poll: the configured filters, then everything changed since the cursor.
@@ -426,7 +402,7 @@ impl Jira {
                 (id == wanted || name.eq_ignore_ascii_case(wanted)).then_some(id)
             })
             .ok_or_else(|| {
-                unsupported(
+                self.http.unsupported(
                     &format!("make the transition {wanted:?} on {key}"),
                     &format!(
                         "make {}",
@@ -582,7 +558,7 @@ impl TryFrom<Settings> for Jira {
     type Error = ProviderError;
 
     fn try_from(settings: Settings) -> Result<Self, Self::Error> {
-        Self::new(settings).map_err(|e| ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, &e))
+        Self::new(settings).map_err(|e| bad_value(&e))
     }
 }
 
@@ -603,56 +579,59 @@ impl Jira {
             ("fields", FIELDS.to_owned()),
             ("maxResults", self.settings.page_size.to_string()),
         ];
-
-        let mut items = Vec::new();
-        let mut page_token: Option<String> = None;
-        let mut start_at = 0_u64;
-        let mut remaining = false;
-        for _ in 0..self.settings.max_pages.get() {
+        enum Cursor {
+            Token(Option<String>),
+            Offset(u64),
+        }
+        let first = match self.settings.deployment {
+            Deployment::Cloud => Cursor::Token(None),
+            Deployment::Server => Cursor::Offset(0),
+        };
+        paginate(self.settings.max_pages.get(), first, |cursor| {
             let mut page_query = query.clone();
-            match self.settings.deployment {
-                Deployment::Cloud => {
-                    if let Some(token) = &page_token {
-                        page_query.push(("nextPageToken", token.clone()));
-                    }
-                }
-                Deployment::Server => page_query.push(("startAt", start_at.to_string())),
+            match &cursor {
+                Cursor::Token(Some(token)) => page_query.push(("nextPageToken", token.clone())),
+                Cursor::Token(None) => {}
+                Cursor::Offset(start_at) => page_query.push(("startAt", start_at.to_string())),
             }
-            let response = self.get(
+            let body: SearchResponse = self.get_json(
                 &url,
                 &page_query,
                 "Jira rejected the search (check `jql`, `project` and the labels)",
             )?;
-            let body: SearchResponse = read_json(response)?;
-            let page_count = body.issues.len() as u64;
-            items.extend(body.issues.into_iter().map(|issue| self.item_of(issue)));
-            let more = match self.settings.deployment {
-                Deployment::Cloud => {
-                    page_token = body.next_page_token;
-                    page_token.is_some()
-                }
-                Deployment::Server => {
-                    start_at += page_count;
-                    page_count > 0 && body.total.is_some_and(|total| start_at < total)
+            let count = body.issues.len() as u64;
+            let items = body
+                .issues
+                .into_iter()
+                .map(|issue| self.item_of(issue))
+                .collect();
+            let next = match cursor {
+                Cursor::Token(_) => body.next_page_token.map(|token| Cursor::Token(Some(token))),
+                Cursor::Offset(start_at) => {
+                    let next_at = start_at + count;
+                    (count > 0 && body.total.is_some_and(|total| next_at < total))
+                        .then_some(Cursor::Offset(next_at))
                 }
             };
-            remaining = more;
-            if !more {
-                break;
-            }
-        }
-        Ok((items, remaining))
+            Ok((items, next))
+        })
     }
 }
 
 impl Source for Jira {
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
-        self.http.clear_rate_limit();
-        self.changed_batch(request)
-            .or_else(|error| match self.http.take_rate_limit() {
-                None => Err(error),
-                Some(wait) => Ok(SourceBatch::rate_limited(wait)),
-            })
+        self.http.poll(|| {
+            let batch = settled_batch(
+                request.cursor,
+                |c| settled_cursor(c, self.settings.settling_secs),
+                is_after,
+                |from| self.changed_issues(from),
+            )?;
+            if batch.items.is_empty() && self.settings.deployment == Deployment::Cloud {
+                self.confirm_empty_search()?;
+            }
+            Ok(batch)
+        })
     }
 
     fn facts(&self) -> Result<SourceFacts, ProviderError> {
@@ -690,46 +669,6 @@ impl Source for Jira {
                 Deployment::Server => format!("{site}/projects/{project}"),
             }),
         )
-    }
-}
-
-impl Jira {
-    /// The items that changed since the request's cursor; a rate limit is an error here.
-    fn changed_batch(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
-        let since = request.cursor.as_deref().map(|cursor| {
-            settled_cursor(cursor, self.settings.settling_secs).unwrap_or_else(|| cursor.to_owned())
-        });
-        let (mut items, more) = self.changed_issues(since.as_deref())?;
-        // Pages filled by what the margin repeats would keep every poll from what follows them.
-        if more
-            && since != request.cursor
-            && !items.iter().any(|item| {
-                request
-                    .cursor
-                    .as_deref()
-                    .is_some_and(|cursor| is_after(&item.updated, cursor))
-            })
-        {
-            items = self.changed_issues(request.cursor.as_deref())?.0;
-        }
-        if items.is_empty() && self.settings.deployment == Deployment::Cloud {
-            self.confirm_empty_search()?;
-        }
-        // What the margin repeats is older than the cursor, which never moves back for it.
-        let mut cursor = request.cursor;
-        for item in &items {
-            if cursor
-                .as_deref()
-                .is_none_or(|current| is_after(&item.updated, current))
-            {
-                cursor = Some(item.updated.clone());
-            }
-        }
-        Ok(SourceBatch {
-            items,
-            cursor,
-            retry_after_secs: None,
-        })
     }
 }
 
@@ -773,8 +712,7 @@ impl Tracker for Jira {
         }
         for key in keys {
             let mut who: Option<Vec<String>> = None;
-            let mut start_at = 0_u64;
-            for _ in 0..self.settings.max_pages.get() {
+            let (comments, _) = paginate(self.settings.max_pages.get(), 0_u64, |start_at| {
                 let page: CommentsResponse = self.get_json(
                     &self.api(&format!("/issue/{key}/comment")),
                     &[
@@ -786,51 +724,51 @@ impl Tracker for Jira {
                     &format!("Jira rejected listing the comments on {key}"),
                 )?;
                 let count = page.comments.len() as u64;
-                for comment in page.comments {
-                    let updated = comment
-                        .updated
-                        .as_deref()
-                        .or(comment.created.as_deref())
-                        .unwrap_or_default()
-                        .to_owned();
-                    if request
-                        .since
-                        .as_deref()
-                        .is_some_and(|since| !is_after(&updated, since))
-                    {
-                        continue;
-                    }
-                    if cursor.as_deref().is_none_or(|c| is_after(&updated, c)) {
-                        cursor = Some(updated);
-                    }
-                    let author = comment.author;
-                    let author_id = author.as_ref().and_then(person_id).unwrap_or_default();
-                    let permitted = self.settings.reply_authors.contains(&author_id) || {
-                        if who.is_none() {
-                            who = Some(self.reporter_and_assignee(key));
-                        }
-                        who.as_deref()
-                            .is_some_and(|people| people.contains(&author_id))
-                    };
-                    let body = comment.body.map(JiraText::into_text).unwrap_or_default();
-                    let own = is_ai6_comment(comment.properties.as_deref());
-                    replies.push(Reply {
-                        id: comment.id,
-                        item: key.to_owned(),
-                        permitted: permitted && !author_id.is_empty(),
-                        own,
-                        author_id,
-                        author: author
-                            .and_then(|person| person.display_name)
-                            .unwrap_or_default(),
-                        body,
-                        created: comment.created.unwrap_or_default(),
-                    });
+                let next_at = start_at + count;
+                let next = (count > 0 && page.total.is_some_and(|total| next_at < total))
+                    .then_some(next_at);
+                Ok((page.comments, next))
+            })?;
+            for comment in comments {
+                let updated = comment
+                    .updated
+                    .as_deref()
+                    .or(comment.created.as_deref())
+                    .unwrap_or_default()
+                    .to_owned();
+                if request
+                    .since
+                    .as_deref()
+                    .is_some_and(|since| !is_after(&updated, since))
+                {
+                    continue;
                 }
-                start_at += count;
-                if count == 0 || page.total.is_none_or(|total| start_at >= total) {
-                    break;
+                if cursor.as_deref().is_none_or(|c| is_after(&updated, c)) {
+                    cursor = Some(updated);
                 }
+                let author = comment.author;
+                let author_id = author.as_ref().and_then(person_id).unwrap_or_default();
+                let permitted = self.settings.reply_authors.contains(&author_id) || {
+                    if who.is_none() {
+                        who = Some(self.reporter_and_assignee(key));
+                    }
+                    who.as_deref()
+                        .is_some_and(|people| people.contains(&author_id))
+                };
+                let body = comment.body.map(JiraText::into_text).unwrap_or_default();
+                let own = is_ai6_comment(comment.properties.as_deref());
+                replies.push(Reply {
+                    id: comment.id,
+                    item: key.to_owned(),
+                    permitted: permitted && !author_id.is_empty(),
+                    own,
+                    author_id,
+                    author: author
+                        .and_then(|person| person.display_name)
+                        .unwrap_or_default(),
+                    body,
+                    created: comment.created.unwrap_or_default(),
+                });
             }
         }
         replies.sort_by(|a, b| a.created.cmp(&b.created));
@@ -996,7 +934,7 @@ impl Tracker for Jira {
                     .iter()
                     .find_map(|(id, _, category)| wanted.contains(&category.as_str()).then_some(id))
                     .ok_or_else(|| {
-                        unsupported(
+                        self.http.unsupported(
                             &format!("set {key} to {state}"),
                             &format!(
                                 "make {}",
@@ -1029,17 +967,16 @@ impl Tracker for Jira {
 
     fn create(&self, spec: IssueSpec) -> Result<TrackerIssue, ProviderError> {
         let Some(project) = &self.settings.project else {
-            return Err(unsupported(
+            return Err(self.http.unsupported(
                 "create issues without a project",
                 "read and comment on them; set `project` to create",
             ));
         };
         let discovered = self.discover()?;
         if !discovered.capabilities.create {
-            return Err(unsupported(
-                "create issues in this project",
-                "read and comment on them",
-            ));
+            return Err(self
+                .http
+                .unsupported("create issues in this project", "read and comment on them"));
         }
         let parent = spec
             .parent
@@ -1062,7 +999,7 @@ impl Tracker for Jira {
             (None, _) => (standard, false),
             (Some(_), Deployment::Server) => (
                 child_type.ok_or_else(|| {
-                    unsupported(
+                    self.http.unsupported(
                         "create a child without a sub-task type",
                         "create issues without a parent",
                     )
@@ -1618,17 +1555,6 @@ impl Jira {
     }
 }
 
-fn unsupported(what: &str, can: &str) -> ProviderError {
-    ProviderError::new(
-        Status::GUATIAO_ERR_UNSUPPORTED,
-        &format!("Jira cannot {what}; it can {can}"),
-    )
-}
-
-fn bad_value(message: &str) -> ProviderError {
-    ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, message)
-}
-
 impl Jira {
     fn item_of(&self, issue: IssueDto) -> SourceItem {
         let key = issue.key;
@@ -1672,19 +1598,6 @@ fn jql_minute(updated: &str) -> Option<String> {
             .chain(time.bytes())
             .all(|b| b.is_ascii_digit() || b == b'-' || b == b':');
     valid.then(|| format!("{date} {time}"))
-}
-
-/// Checks that a configured page is a plain `https` address with a host and no credentials.
-fn https_page(text: &str) -> Result<(), String> {
-    let url = Url::parse(text).map_err(|error| error.to_string())?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err("must be an https address without credentials".to_owned());
-    }
-    Ok(())
 }
 
 #[cfg(test)]

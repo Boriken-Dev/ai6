@@ -7,12 +7,16 @@
 //! records how long a rate-limit refusal asks to wait.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use guatiao::Status;
 use guatiao::library::ProviderError;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ureq::http::HeaderMap;
+use url::{Host, Url};
+
+use crate::source::{SourceBatch, SourceItem};
 
 /// A response whose body has not been read.
 pub type Response = ureq::http::Response<ureq::Body>;
@@ -136,6 +140,209 @@ impl SourceHttp {
             .reset_header
             .and_then(|name| header(headers, name))
     }
+
+    /// Accepts 2xx, records a 429 wait, or maps any other status through `describe` (default:
+    /// `"{vendor} answered status {code}"`).
+    ///
+    /// # Errors
+    ///
+    /// Any non-2xx status.
+    pub fn check(
+        &self,
+        response: &Response,
+        describe: impl FnOnce(u16, &HeaderMap) -> Option<String>,
+    ) -> Result<(), ProviderError> {
+        let headers = response.headers();
+        match response.status().as_u16() {
+            200..=299 => Ok(()),
+            429 => {
+                let wait = self.rate_limited(headers);
+                Err(failure(&format!(
+                    "{} rate limit reached; retry after {wait}s",
+                    self.vendor.name
+                )))
+            }
+            other => Err(failure(&describe(other, headers).unwrap_or_else(|| {
+                format!("{} answered status {other}", self.vendor.name)
+            }))),
+        }
+    }
+
+    /// Runs one poll, turning a recorded 429 refusal into [`SourceBatch::rate_limited`].
+    ///
+    /// # Errors
+    ///
+    /// Any error from `run` not caused by a recorded 429 refusal.
+    pub fn poll(
+        &self,
+        run: impl FnOnce() -> Result<SourceBatch, ProviderError>,
+    ) -> Result<SourceBatch, ProviderError> {
+        self.clear_rate_limit();
+        run().or_else(|error| match self.take_rate_limit() {
+            None => Err(error),
+            Some(wait) => Ok(SourceBatch::rate_limited(wait)),
+        })
+    }
+
+    /// Reads up to `max_pages` pages following same-origin `Link: rel="next"` headers until
+    /// exhausted, quota-limited or `keep_going` returns `false`. Reports whether another page remained.
+    ///
+    /// # Errors
+    ///
+    /// Any transport, status or JSON error from reading a page.
+    pub fn link_pages<T: DeserializeOwned>(
+        &self,
+        api: &Url,
+        url: &str,
+        query: &[(&str, String)],
+        max_pages: u64,
+        mut get: impl FnMut(&str, &[(&str, String)]) -> Result<Response, ProviderError>,
+        mut keep_going: impl FnMut(&[T]) -> bool,
+    ) -> Result<(Vec<T>, bool), ProviderError> {
+        let mut more = false;
+        let (items, _) = paginate(max_pages, (url.to_owned(), true), |(url, first)| {
+            let response = get(&url, if first { query } else { &[] })?;
+            let next =
+                next_link(header(response.headers(), "link")).filter(|n| same_origin(n, api));
+            let exhausted = self.quota_exhausted(response.headers());
+            let page: Vec<T> = read_json(response)?;
+            let go_on = keep_going(&page);
+            more = next.is_some();
+            Ok((
+                page,
+                next.filter(|_| go_on && !exhausted).map(|n| (n, false)),
+            ))
+        })?;
+        Ok((items, more))
+    }
+
+    /// An unsupported-operation error naming this vendor, what it cannot do and what it can.
+    #[must_use]
+    pub fn unsupported(&self, what: &str, can: &str) -> ProviderError {
+        ProviderError::new(
+            Status::GUATIAO_ERR_UNSUPPORTED,
+            &format!("{} cannot {what}; it can {can}", self.vendor.name),
+        )
+    }
+}
+
+/// The `ureq` config Source providers share: a global timeout, no redirects, status as response.
+#[must_use]
+pub fn client_config(timeout: Duration) -> ureq::config::Config {
+    ureq::config::Config::builder()
+        .timeout_global(Some(timeout))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+}
+
+/// Parses an API or site root (`https`, or `http` only on loopback), trimming trailing slashes.
+///
+/// # Errors
+///
+/// A malformed URL or a non-`https` URL whose host is not loopback, naming `setting`.
+pub fn endpoint_url(setting: &str, text: &str) -> Result<Url, String> {
+    let url = Url::parse(text.trim_end_matches('/')).map_err(|e| format!("{setting}: {e}"))?;
+    let loopback = match url.host() {
+        Some(Host::Domain(h)) => h.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
+        return Err(format!(
+            "{setting} must be https (http only on a loopback address)"
+        ));
+    }
+    Ok(url)
+}
+
+/// Checks that a configured page is a plain `https` address with a host and no credentials.
+///
+/// # Errors
+///
+/// A malformed, non-`https`, hostless or credential-bearing URL.
+pub fn https_page(text: &str) -> Result<(), String> {
+    let url = Url::parse(text).map_err(|error| error.to_string())?;
+    if url.scheme() != "https"
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("must be an https address without credentials".to_owned());
+    }
+    Ok(())
+}
+
+/// Whether `candidate` parses as a URL on the same origin (scheme, host and port) as `api`.
+#[must_use]
+pub fn same_origin(candidate: &str, api: &Url) -> bool {
+    Url::parse(candidate).is_ok_and(|url| url.origin() == api.origin())
+}
+
+/// Reads up to `max_pages` pages starting from `first`, stopping when `read` returns no next
+/// cursor. Returns the collected items and whether another page remained.
+///
+/// # Errors
+///
+/// Any error returned by `read`.
+pub fn paginate<C, T>(
+    max_pages: u64,
+    first: C,
+    mut read: impl FnMut(C) -> Result<(Vec<T>, Option<C>), ProviderError>,
+) -> Result<(Vec<T>, bool), ProviderError> {
+    let mut items = Vec::new();
+    let mut cursor = Some(first);
+    for _ in 0..max_pages {
+        let Some(current) = cursor.take() else { break };
+        let (page, next) = read(current)?;
+        items.extend(page);
+        cursor = next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    Ok((items, cursor.is_some()))
+}
+
+/// Reads one settled poll batch: queries from `settle(cursor)` (falling back to `cursor`),
+/// retries from `cursor` when a filled margin yields nothing past `cursor`, and advances
+/// `cursor` monotonically by `is_after`.
+///
+/// # Errors
+///
+/// Any error returned by `fetch`.
+pub fn settled_batch(
+    cursor: Option<String>,
+    settle: impl FnOnce(&str) -> Option<String>,
+    is_after: impl Fn(&str, &str) -> bool,
+    mut fetch: impl FnMut(Option<&str>) -> Result<(Vec<SourceItem>, bool), ProviderError>,
+) -> Result<SourceBatch, ProviderError> {
+    let settled = cursor
+        .as_deref()
+        .map(|c| settle(c).unwrap_or_else(|| c.to_owned()));
+    let (mut items, more) = fetch(settled.as_deref())?;
+    let past = |i: &SourceItem| cursor.as_deref().is_some_and(|c| is_after(&i.updated, c));
+    if more && settled != cursor && !items.iter().any(past) {
+        items = fetch(cursor.as_deref())?.0;
+    }
+    let mut next = cursor;
+    for item in &items {
+        if next.as_deref().is_none_or(|c| is_after(&item.updated, c)) {
+            next = Some(item.updated.clone());
+        }
+    }
+    Ok(SourceBatch {
+        items,
+        cursor: next,
+        retry_after_secs: None,
+    })
+}
+
+/// An invalid-input provider error (`GUATIAO_ERR_BAD_VALUE`).
+#[must_use]
+pub fn bad_value(message: &str) -> ProviderError {
+    ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, message)
 }
 
 /// The seconds a rate-limit refusal asks to wait: its `Retry-After` when that is a number of
@@ -262,20 +469,13 @@ mod tests {
 
     #[test]
     fn a_429_without_retry_after_waits_the_default_the_provider_configured() {
-        let table = |default_wait_secs| Vendor {
-            name: "Vendor",
-            user_agent: "test",
-            default_wait_secs,
-            remaining_header: None,
-            reset_header: None,
-        };
         for default in [7, 60, 300] {
-            let http = SourceHttp::new(ureq::agent(), table(default));
+            let http = SourceHttp::new(ureq::agent(), vendor("Vendor", default, None, None));
             assert_eq!(http.rate_limited(&headers(&[])), default);
             assert_eq!(http.take_rate_limit(), Some(default));
             assert_eq!(http.take_rate_limit(), None);
         }
-        let http = SourceHttp::new(ureq::agent(), table(60));
+        let http = SourceHttp::new(ureq::agent(), vendor("Vendor", 60, None, None));
         assert_eq!(http.rate_limited(&headers(&[("retry-after", "12")])), 12);
         assert_eq!(http.rate_limited(&headers(&[("retry-after", "0")])), 1);
         // A date is not a number of seconds: the default stands.
@@ -289,28 +489,18 @@ mod tests {
     fn the_quota_headers_are_the_vendors_own() {
         let github = SourceHttp::new(
             ureq::agent(),
-            Vendor {
-                name: "GitHub",
-                user_agent: "test",
-                default_wait_secs: 60,
-                remaining_header: Some("x-ratelimit-remaining"),
-                reset_header: Some("x-ratelimit-reset"),
-            },
+            vendor(
+                "GitHub",
+                60,
+                Some("x-ratelimit-remaining"),
+                Some("x-ratelimit-reset"),
+            ),
         );
         let spent = headers(&[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "99")]);
         assert!(github.quota_exhausted(&spent));
         assert_eq!(github.quota_reset(&spent), Some("99"));
         assert!(!github.quota_exhausted(&headers(&[("x-ratelimit-remaining", "4")])));
-        let none = SourceHttp::new(
-            ureq::agent(),
-            Vendor {
-                name: "Jira",
-                user_agent: "test",
-                default_wait_secs: 60,
-                remaining_header: None,
-                reset_header: None,
-            },
-        );
+        let none = SourceHttp::new(ureq::agent(), vendor("Jira", 60, None, None));
         assert!(!none.quota_exhausted(&spent));
         assert_eq!(none.quota_reset(&spent), None);
     }
@@ -352,5 +542,155 @@ mod tests {
     fn a_path_segment_is_percent_encoded() {
         assert_eq!(encode_segment("g/sub p"), "g%2Fsub%20p");
         assert_eq!(encode_segment("a-b_c.d~e"), "a-b_c.d~e");
+    }
+
+    fn vendor(
+        name: &'static str,
+        wait: u64,
+        rem: Option<&'static str>,
+        rst: Option<&'static str>,
+    ) -> Vendor {
+        Vendor {
+            name,
+            user_agent: "test",
+            default_wait_secs: wait,
+            remaining_header: rem,
+            reset_header: rst,
+        }
+    }
+
+    fn resp(status: u16, pairs: &[(&str, &str)], body: &str) -> Response {
+        let b = ureq::http::Response::builder().status(status);
+        pairs
+            .iter()
+            .fold(b, |b, (k, v)| b.header(*k, *v))
+            .body(ureq::Body::builder().data(body.to_owned()))
+            .unwrap()
+    }
+
+    #[test]
+    fn addresses_origins_and_config() {
+        let ok = |u| endpoint_url("site", u).is_ok();
+        let u = endpoint_url("api_url", "https://a.com/v4/").unwrap();
+        assert_eq!(u.as_str(), "https://a.com/v4");
+        assert!(ok("http://127.0.0.1:9") && ok("http://localhost:8/a") && ok("http://[::1]:8"));
+        let err = endpoint_url("site", "http://x.com").unwrap_err();
+        assert!(err.starts_with("site must be https"), "{err}");
+        let bad_err = endpoint_url("api_url", "bad").unwrap_err();
+        assert!(bad_err.starts_with("api_url: "), "{bad_err}");
+        assert!(https_page("https://x.com/b").is_ok());
+        for bad in [
+            "http://x.com",
+            "https://u:p@x.com",
+            "https://u@x.com",
+            "bad",
+        ] {
+            assert!(https_page(bad).is_err(), "{bad}");
+        }
+        let api = Url::parse("https://a.com:8443/v4").unwrap();
+        assert!(same_origin("https://a.com:8443/v4?p=2", &api));
+        for bad in [
+            "https://b.com:8443/v4",
+            "http://a.com:8443/v4",
+            "https://a.com/v4",
+            "bad",
+        ] {
+            assert!(!same_origin(bad, &api), "{bad}");
+        }
+        let t = Duration::from_secs(17);
+        let c = client_config(t);
+        assert_eq!(c.timeouts().global, Some(t));
+        assert_eq!(c.max_redirects(), 0);
+        assert!(!c.http_status_as_error());
+    }
+
+    #[test]
+    fn check_poll_and_errors() {
+        let http = SourceHttp::new(ureq::agent(), vendor("Forge", 45, Some("x-rem"), None));
+        assert!(http.check(&resp(201, &[], ""), |_, _| None).is_ok());
+        let check = |s, h, f: fn(u16, &HeaderMap) -> Option<String>| {
+            http.check(&resp(s, h, ""), f)
+                .unwrap_err()
+                .message
+                .to_string()
+        };
+        let wait_msg = check(429, &[("retry-after", "19")], |_, _| None);
+        assert_eq!(wait_msg, "Forge rate limit reached; retry after 19s");
+        assert_eq!(http.take_rate_limit(), Some(19));
+        let mapped = check(404, &[], |s, _| (s == 404).then(|| "Forge hid it".into()));
+        assert_eq!(mapped, "Forge hid it");
+        assert_eq!(check(502, &[], |_, _| None), "Forge answered status 502");
+        assert_eq!(bad_value("x").status, Status::GUATIAO_ERR_BAD_VALUE);
+        let u = http.unsupported("link", "comment");
+        assert_eq!(u.status, Status::GUATIAO_ERR_UNSUPPORTED);
+        assert_eq!(u.message.to_string(), "Forge cannot link; it can comment");
+        let b = http.poll(|| {
+            http.check(&resp(429, &[("retry-after", "11")], ""), |_, _| None)?;
+            unreachable!()
+        });
+        assert_eq!(b.unwrap(), SourceBatch::rate_limited(11));
+        assert_eq!(
+            http.poll(|| Err(failure("x")))
+                .unwrap_err()
+                .message
+                .to_string(),
+            "x"
+        );
+    }
+
+    #[test]
+    fn paging_and_settled_batches() {
+        let next = |p: u32| Ok((vec![p], (p < 2).then_some(p + 1)));
+        assert_eq!(paginate(5, 0, next).unwrap(), (vec![0, 1, 2], false));
+        let always = |p: u32| Ok((vec![p], Some(p + 1)));
+        assert_eq!(paginate(2, 0, always).unwrap(), (vec![0, 1], true));
+
+        let api = Url::parse("https://a.com").unwrap();
+        let http = SourceHttp::new(ureq::agent(), vendor("Forge", 60, Some("x-rem"), None));
+        let l1 = r#"<https://a.com/p?page=2>; rel="next""#;
+        let l2 = r#"<https://evil.com/p?page=3>; rel="next""#;
+        let run = |pages: Vec<Response>, q: &[(&str, String)]| {
+            let (mut it, mut lens) = (pages.into_iter(), Vec::new());
+            let mut get = |_: &str, q: &[(&str, String)]| {
+                lens.push(q.len());
+                Ok(it.next().unwrap())
+            };
+            let r = http.link_pages::<u32>(&api, "https://a.com/p", q, 5, &mut get, |_| true);
+            (r.unwrap(), lens)
+        };
+        let q = [("per_page", "2".into())];
+        let ps = vec![
+            resp(200, &[("link", l1)], "[1,2]"),
+            resp(200, &[("link", l2)], "[3]"),
+        ];
+        assert_eq!(run(ps, &q), ((vec![1, 2, 3], false), vec![1, 0]));
+        let ex = vec![resp(200, &[("link", l1), ("x-rem", "0")], "[1]")];
+        assert_eq!(run(ex, &[]).0, (vec![1], true));
+
+        let mk = |u: &str| {
+            let j =
+                serde_json::json!({"id": u, "title": "", "body": "", "labels": [], "updated": u});
+            serde_json::from_value::<SourceItem>(j).unwrap()
+        };
+        let c = Some("2026-10-04T11:15:00Z".into());
+        let settle = |_: &str| Some("2026-10-04T11:14:00Z".into());
+        let mut calls = 0;
+        let mut fetch = |from: Option<&str>| {
+            calls += 1;
+            let (u, more) = if from == Some("2026-10-04T11:14:00Z") {
+                ("2026-10-04T11:14:30Z", true)
+            } else {
+                ("2026-10-04T11:15:09Z", false)
+            };
+            Ok((vec![mk(u)], more))
+        };
+        let b = settled_batch(c.clone(), settle, |a, b| a > b, &mut fetch).unwrap();
+        assert_eq!(
+            (calls, b.cursor.as_deref()),
+            (2, Some("2026-10-04T11:15:09Z"))
+        );
+        let mut old = |_: Option<&str>| Ok((vec![mk("2026-10-04T11:14:30Z")], false));
+        let kept = settled_batch(c, settle, |a, b| a > b, &mut old).unwrap();
+        assert_eq!(kept.cursor.as_deref(), Some("2026-10-04T11:15:00Z"));
     }
 }

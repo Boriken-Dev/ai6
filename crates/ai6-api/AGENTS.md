@@ -10,7 +10,7 @@ Features: `handler-terminal` (adds `coqui-acp-harness` and the `handler_terminal
 | Module | Kind (`name =`) | Items |
 | --- | --- | --- |
 | `source` | `ai6_source` | `Source`, `SourceItem`, `SourcePoll`, `SourceBatch`, `SourceFacts` |
-| `source_http` (feature `source-http`) | | `SourceHttp`, `Vendor`, `Response`, `read_json`, `next_link`, `encode_segment`, `retry_wait`, `header`, `failure` |
+| `source_http` (feature `source-http`) | | `SourceHttp`, `Vendor`, `Response`, `client_config`, `endpoint_url`, `https_page`, `same_origin`, `read_json`, `next_link`, `paginate`, `settled_batch`, `encode_segment`, `retry_wait`, `header`, `failure`, `bad_value` |
 | `tracker` | `ai6_tracker` | `Tracker`, `TrackerCapabilities`, `TrackerIssue`, `Reply*`, `Tracker*`, `Source*` read types |
 | `safehouse` | `ai6_safehouse`, `ai6_safehouse_run` | `SafeHouseProvider`, `SafeHouseRun`, `SafeHouseSpec` and the values of its slots |
 | `account` | `ai6_account_provider`, `ai6_account_host`, `ai6_egress` | `Ai6AccountProvider`, `AccountHost`, `Egress`, `NativeAccountProvider`, `NoAccountHost`, `AccountHostContext`, `HttpRequest`, `HttpResponse`, `HttpHeader` |
@@ -22,15 +22,21 @@ The `Terminal` provider kind (`ai6_terminal`), which starts a `Spec` and answers
 (`ai6::directorates::q::terminal`), which re-exports everything above that is a terminal item, `Limit`, `OpaqueJson`
 and `TerminalOutputLimits` at the paths they always had.
 
-`source_http` is the HTTP layer of the GitHub, GitLab and Jira Sources (`ai6::source_http`). A provider builds a
-`SourceHttp::new(agent, Vendor { name, user_agent, default_wait_secs, remaining_header, reset_header })` from the agent it
-made from the system's network. `send(method, url, query, headers, body)` answers whatever status came (the body is
-serialized as JSON); `rate_limited(headers)` records a 429's wait (its `Retry-After` seconds, else the vendor's
-`default_wait_secs`, at least 1) and `take_rate_limit()` hands it to the poll once; `quota_exhausted` and `quota_reset` read
-the vendor's quota headers. `read_json::<T>(response)` decodes a typed body, `next_link(header)` returns the first `rel`
-containing `next` of an RFC 8288 `Link` header (commas inside targets and quoted parameters, a `rel` listing several
-relations, quoted or bare), `encode_segment` percent-encodes a path segment. The vendor's status texts and pagination
-scheme stay in the provider.
+`source_http` is the HTTP layer of the GitHub, GitLab and Jira Sources (`ai6::source_http`). A provider validates its
+root with `endpoint_url(setting, text)` (`https`, or `http` on loopback only) and its board with `https_page(text)`,
+builds its `ureq` config with `client_config(timeout)` and wraps the system network's agent in
+`SourceHttp::new(agent, Vendor { name, user_agent, default_wait_secs, remaining_header, reset_header })`.
+`send(method, url, query, headers, body)` answers whatever status came (the body is serialized as JSON);
+`check(response, describe)` accepts 2xx, records a 429's wait (`Retry-After` seconds, else `default_wait_secs`, at least
+1) and maps any other status through the vendor's table or a default naming the vendor and status; `poll(run)` turns a
+recorded 429 into `SourceBatch::rate_limited(wait)`; `unsupported(what, can)` and `bad_value(msg)` build standard
+provider errors; `quota_exhausted` and `quota_reset` read the vendor's quota headers. `read_json::<T>(response)` decodes
+a typed body, `next_link(header)` returns the first `rel` containing `next` of an RFC 8288 `Link` header (commas inside
+targets and quoted parameters, a `rel` listing several relations, quoted or bare), `same_origin(candidate, api)` keeps
+pagination on the API origin, `paginate(max_pages, first, read)` drives cursor or offset paging, `link_pages(...)`
+follows same-origin `Link: rel="next"` pages until `max_pages`, exhausted quota or `keep_going`, `settled_batch(...)`
+retries a filled settling margin and advances the cursor monotonically, and `encode_segment` percent-encodes a path
+segment. Each provider keeps only its own status table and pagination parameters.
 
 `handler_terminal` is the terminal a Claude Code or Codex handler starts its harness through, one JSON value per
 line. `TerminalSpawn { terminal: Object<dyn AgentTerminal>, environment, limits: TerminalOutputLimits, link:
