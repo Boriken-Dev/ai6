@@ -234,7 +234,7 @@ windows-sys = { version = "0.61", features = [
 # a link or waiting on a pipe.
 libc = "0.2.170"
 # The effective user, to tell a Station running as root; already built for tempfile.
-rustix = { version = "1.1.5", features = ["process", "termios"] }
+rustix = { version = "1.1.5", features = ["fs", "process", "termios"] }
 
 [dev-dependencies]
 # What the older side of a link proves with in `tests/older_links`.

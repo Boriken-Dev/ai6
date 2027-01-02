@@ -517,40 +517,20 @@ fn rename_into_place(staged: &Path, target: &Path) -> Result<CloneOutcome, Strin
     }
 }
 
-/// Uses `renameat2(RENAME_NOREPLACE)` on Linux so an empty directory at `target` cannot be
-/// replaced; returns `Ok(None)` when the filesystem does not support it (e.g. older NFS).
+/// Renames with `RENAME_NOREPLACE` so an empty directory at `target` cannot be replaced; returns
+/// `Ok(None)` when the filesystem does not support it (e.g. older NFS).
 #[cfg(target_os = "linux")]
 fn rename_noreplace_linux(staged: &Path, target: &Path) -> Result<Option<CloneOutcome>, String> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
 
-    let Ok(src) = CString::new(staged.as_os_str().as_bytes()) else {
-        return Ok(None);
-    };
-    let Ok(dst) = CString::new(target.as_os_str().as_bytes()) else {
-        return Ok(None);
-    };
-    // SAFETY: valid NUL-terminated paths passed to the Linux renameat2 syscall.
-    let ret = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            libc::AT_FDCWD,
-            src.as_ptr(),
-            libc::AT_FDCWD,
-            dst.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if ret == 0 {
-        return Ok(Some(CloneOutcome::Cloned));
-    }
-    let err = io::Error::last_os_error();
-    match err.raw_os_error() {
-        Some(libc::EEXIST | libc::ENOTEMPTY) => Ok(Some(CloneOutcome::AlreadyExists)),
-        Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP) => Ok(None),
-        _ if fs::symlink_metadata(target).is_ok() => Ok(Some(CloneOutcome::AlreadyExists)),
-        _ => Err(format!(
-            "could not move cloned checkout to {}: {err}",
+    match renameat_with(CWD, staged, CWD, target, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(Some(CloneOutcome::Cloned)),
+        Err(Errno::EXIST | Errno::NOTEMPTY) => Ok(Some(CloneOutcome::AlreadyExists)),
+        Err(Errno::NOSYS | Errno::INVAL | Errno::OPNOTSUPP) => Ok(None),
+        Err(_) if fs::symlink_metadata(target).is_ok() => Ok(Some(CloneOutcome::AlreadyExists)),
+        Err(error) => Err(format!(
+            "could not move cloned checkout to {}: {error}",
             target.display()
         )),
     }
