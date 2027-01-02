@@ -754,6 +754,9 @@ pub struct Operation {
     /// (a branch deliverable, `repo_ref`). It wins over a Source's repository page. Never read
     /// from the checkout, which a Run can write; it holds no password or token, and a user only in an `ssh` address.
     pub repository: Option<String>,
+    /// Whether a Station whose host runs this Operation may clone its repository to `path` in the
+    /// background when that path does not exist yet. Default: true.
+    pub clone_missing: bool,
     /// Remote Theater name, when the Operation is elsewhere.
     pub theater: Option<String>,
     /// The ephemeral Theater template trials use instead of `theater`.
@@ -2453,6 +2456,12 @@ pub(crate) struct OperationDefinition {
     /// another repository.
     #[schema(title = "Repository address", section = "checkout")]
     repository: Option<String>,
+    /// Clone the repository to the checkout path in the background on a Station whose host runs
+    /// this Operation when the path does not exist yet. Off, Stations keep this Operation's
+    /// checkout by hand and never clone it themselves.
+    #[schema(title = "Clone missing checkout", section = "checkout", advanced)]
+    #[map(default = OperationDefinition::default().clone_missing)]
+    clone_missing: bool,
     /// The Theater where the project is, when it is not on the Station.
     #[schema(title = "Theater", section = "checkout", format = "reported:theaters")]
     theater: Option<String>,
@@ -2687,6 +2696,7 @@ impl Default for OperationDefinition {
             inherit: true,
             path: None,
             repository: None,
+            clone_missing: true,
             theater: None,
             trial_theater: None,
             workspace: WorkspaceDefinition::default(),
@@ -2895,6 +2905,7 @@ impl OperationDefinition {
             description: self.description,
             path,
             repository: self.repository,
+            clone_missing: self.clone_missing,
             theater: self.theater,
             trial_theater: self.trial_theater,
             config,

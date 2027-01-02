@@ -222,8 +222,8 @@ impl OperationPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
 pub struct Degradation {
     /// What kind of thing it is: `library`, `source-poll`, `source-write`, `charge`, `charge-missing`,
-    /// `charge-unstartable`, `charge-limit`, `report-notice`, `revocation`, `prompt-key` or
-    /// `sessions`.
+    /// `charge-unstartable`, `charge-limit`, `report-notice`, `revocation`, `prompt-key`,
+    /// `checkout-clone` or `sessions`.
     pub kind: String,
     /// What it names: a library's file, a Source's tracker, a charge's scope or the Station's Runs.
     pub subject: String,
@@ -411,6 +411,9 @@ pub struct StationFacts {
     pub labels: BTreeMap<String, String>,
     /// Operations whose checkout it has.
     pub checkouts: Vec<String>,
+    /// Operations whose missing checkout it is cloning now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fetching_checkouts: Vec<String>,
     /// AgentHandler providers it can run; `None` when it did not report them.
     pub handlers: Option<Vec<String>>,
     /// Theaters it reaches.
@@ -470,6 +473,7 @@ impl StationFacts {
             running: common.running,
             labels: common.labels.clone(),
             checkouts: common.operations.clone(),
+            fetching_checkouts: check_in.fetching_checkouts.clone(),
             handlers: common.handlers.clone(),
             theaters: check_in.theaters.clone().unwrap_or_default(),
             resources: check_in.resources.clone(),
@@ -1013,6 +1017,12 @@ fn theater_verdict(
         let own_host = theater.access == TheaterKind::Local;
         match mode {
             ExecutionMode::Field if own_host && !station.checkouts.contains(&policy.operation) => {
+                if station.fetching_checkouts.contains(&policy.operation) {
+                    return Err(format!(
+                        "this Station is fetching the project for Operation {:?}",
+                        policy.operation
+                    ));
+                }
                 return Err(format!(
                     "this Station has no checkout of Operation {:?}",
                     policy.operation
@@ -1298,6 +1308,7 @@ mod tests {
             running: 0,
             labels: BTreeMap::from([("station".to_owned(), id.to_owned())]),
             checkouts: vec!["G".to_owned()],
+            fetching_checkouts: Vec::new(),
             handlers: Some(vec!["claude".to_owned(), "codex".to_owned()]),
             theaters: vec![TheaterSummary::local()],
             resources: None,
@@ -1536,6 +1547,19 @@ mod tests {
         assert_eq!(
             reasons(&placement, "bare"),
             ["this Station has no checkout of Operation \"G\""]
+        );
+    }
+
+    #[test]
+    fn a_station_fetching_a_checkout_says_so_in_placement() {
+        let mut fetching = station("fetching", 0);
+        fetching.checkouts.clear();
+        fetching.fetching_checkouts = vec!["G".to_owned()];
+        let placement = place(&policy(), &PlacementRequest::default(), &[fetching]);
+        assert!(placement.choices.is_empty());
+        assert_eq!(
+            reasons(&placement, "fetching"),
+            ["this Station is fetching the project for Operation \"G\""]
         );
     }
 

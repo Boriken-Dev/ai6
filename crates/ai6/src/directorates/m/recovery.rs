@@ -152,6 +152,7 @@ mod tests {
             running: 0,
             labels: BTreeMap::new(),
             checkouts: Vec::new(),
+            fetching_checkouts: Vec::new(),
             handlers: Some(vec!["claude".to_owned()]),
             theaters,
             resources: None,

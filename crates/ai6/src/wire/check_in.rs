@@ -336,6 +336,7 @@ named_keys!(
     node,
     certificate_due,
     build,
+    fetching_checkouts,
 );
 
 /// A Station's shared check-in, including the keys that carry AI6 records.
@@ -525,6 +526,13 @@ pub struct CheckIn {
         skip_serializing_if = "Option::is_none"
     )]
     pub build: Option<String>,
+    /// Operations whose missing checkout this Station is cloning now.
+    #[serde(
+        default,
+        deserialize_with = "named::fetching_checkouts",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub fetching_checkouts: Vec<String>,
     /// Unrecognized peer fields carried through the Registry.
     #[serde(flatten)]
     pub(crate) extras: BTreeMap<String, OpaqueJson>,

@@ -869,7 +869,6 @@ pub struct StationRuntime {
 #[derive(
     Debug,
     Clone,
-    Default,
     PartialEq,
     guatiao::ToValue,
     guatiao::FromValue,
@@ -891,6 +890,22 @@ pub struct StationOps {
     #[schema(title = "Checkout paths")]
     #[map(default)]
     pub paths: BTreeMap<String, String>,
+    /// Clone an Operation's repository to its missing checkout path on this Station in the
+    /// background, as the Station's own user. Off, this Station keeps its checkouts by hand and
+    /// never clones one itself.
+    #[schema(title = "Clone missing checkouts")]
+    #[map(default = StationOps::default().clone_missing)]
+    pub clone_missing: bool,
+}
+
+impl Default for StationOps {
+    fn default() -> Self {
+        Self {
+            base: None,
+            paths: BTreeMap::new(),
+            clone_missing: true,
+        }
+    }
 }
 
 impl StationRuntime {
