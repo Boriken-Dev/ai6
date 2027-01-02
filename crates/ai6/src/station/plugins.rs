@@ -1584,6 +1584,18 @@ impl Plugins {
         })
     }
 
+    /// The way to other Stations' nodes, for the address of a call to one.
+    ///
+    /// # Errors
+    ///
+    /// That this process reaches no node: only a running Station does.
+    #[cfg(feature = "host-node")]
+    pub(crate) fn share_nodes(
+        &self,
+    ) -> Result<Arc<dyn crate::station::node::theater::StationNodes>, String> {
+        self.nodes().cloned()
+    }
+
     /// Answers every Theater that names provider `id` with the transport `make` builds from its settings.
     #[cfg(test)]
     pub(crate) fn stand_in(self, id: &str, make: StandIn) -> Self {

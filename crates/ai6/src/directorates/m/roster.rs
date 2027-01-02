@@ -3127,7 +3127,11 @@ impl Operation {
                 "Operation {id:?}: web_hosts entry {host:?} is not a host name or *.name"
             )));
         }
-        if let Some(address) = &self.repository {
+        if let Some(address) = self
+            .repository
+            .as_deref()
+            .filter(|address| crate::station::made_address::station_named(address).is_none())
+        {
             super::repository::Address::parse_setting(address)
                 .map_err(|reason| error(format!("Operation {id:?}: repository: {reason}")))?;
         }

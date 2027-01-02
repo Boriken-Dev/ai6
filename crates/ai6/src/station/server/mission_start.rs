@@ -405,6 +405,7 @@ pub(super) async fn start_mission(
     let area_checkpoint = checkpoint.clone();
     let roll_over = standing::of(&state, &mission_id).is_some();
     let area_state = state.station.state_dir();
+    let area_owner = state.clone();
     let area = tokio::task::spawn_blocking(move || {
         let state_dir = area_state.map_err(|error| AreaError::from(error.to_string()))?;
         if let Some(mut area) = trial_area.take() {
@@ -423,7 +424,11 @@ pub(super) async fn start_mission(
         } else if review {
             vetting::review_area(&state_dir).map_err(AreaError::from)
         } else {
-            resolve_working_area(
+            // A checkpoint kept at another Station is fetched through a pipe made for this call.
+            let (area_checkpoint, lend) =
+                super::sharing::fetchable(&area_owner, operation_id.as_deref(), area_checkpoint)
+                    .map_err(AreaError::from)?;
+            let area = resolve_working_area(
                 &roster,
                 &plugins,
                 operation_id.as_deref(),
@@ -432,7 +437,11 @@ pub(super) async fn start_mission(
                 &area_mission,
                 area_checkpoint,
                 roll_over,
-            )
+            );
+            match lend {
+                Some(lend) => area.map_err(|error| error.told(|why| lend.said(why))),
+                None => area,
+            }
         }
     })
     .await

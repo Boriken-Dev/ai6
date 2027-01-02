@@ -55,6 +55,8 @@ pub struct RunConfig {
     pub headquarters_any: bool,
     /// The bootstrap file the node runs with; the repairs asked of its host are given it.
     pub config_path: Option<PathBuf>,
+    /// What the node lends to the fleet's Stations through the permission `git`; nothing when none.
+    pub shares: Option<crate::station::share::Shares>,
     /// The Universal Exports this Station publishes to, which a node whose `dial` lists `gateway`
     /// keeps a link to; none for a Station that does not publish.
     #[cfg(feature = "publisher")]
@@ -75,9 +77,17 @@ impl RunConfig {
             headquarters_stations: Vec::new(),
             headquarters_any: true,
             config_path: None,
+            shares: None,
             #[cfg(feature = "publisher")]
             gateway: None,
         }
+    }
+
+    /// The node lends what `shares` says to the fleet's Stations.
+    #[must_use]
+    pub fn shares(mut self, shares: crate::station::share::Shares) -> Self {
+        self.shares = Some(shares);
+        self
     }
 
     /// The Station publishes to `gateway`.
@@ -347,15 +357,19 @@ pub fn trust_for(config: &RunConfig) -> Result<Arc<Trust>, NodeError> {
         }),
         _ => Arc::new(NoRegistry),
     };
-    let trust = Trust::new(
-        TrustConfig::new(&config.state_dir, &config.station, source)
+    let trust = Trust::new({
+        let mut trusting = TrustConfig::new(&config.state_dir, &config.station, source)
             .default_roots(config.default_roots.clone())
             .headquarters_grant(config.limits.headquarters_grant)
             .headquarters_stations(config.headquarters_stations.clone())
             .headquarters_any(config.headquarters_any)
             .cache_life(Some(config.limits.cache_life.0.as_secs_f64()))
-            .strangers_kept(config.limits.strangers_kept as usize),
-    );
+            .strangers_kept(config.limits.strangers_kept as usize);
+        if let Some(shares) = &config.shares {
+            trusting = trusting.shares(shares.clone());
+        }
+        trusting
+    });
     if !trust.holds_registry() && trust.current().is_none() {
         tracing::info!(
             "this node has no Registry to read grants from, so it answers by the grants made on \

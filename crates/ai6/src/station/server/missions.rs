@@ -251,6 +251,12 @@ impl AreaError {
             permanent: true,
         }
     }
+
+    /// The same reason as `told` words it.
+    pub(super) fn told(mut self, told: impl FnOnce(&str) -> String) -> Self {
+        self.reason = told(&self.reason);
+        self
+    }
 }
 
 impl From<String> for AreaError {

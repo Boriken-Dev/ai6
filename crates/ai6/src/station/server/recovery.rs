@@ -1867,18 +1867,7 @@ pub(super) fn checkpoint_due(state: &DaemonState) {
             match crate::station::source_reads::checkpoint_address(operation, &remote, &build) {
                 Ok(address) => address,
                 Err(why) => {
-                    // Asked again at every tick, since the address may be set meanwhile; told once.
-                    let first = UNSAVED.lock().is_ok_and(|mut told| {
-                        told.insert(mission_id.clone(), hold.id.clone()).as_ref() != Some(&hold.id)
-                    });
-                    if first {
-                        super::workspace_notes::tell_unsaved(
-                            state,
-                            &operation.id,
-                            &mission_id,
-                            why,
-                        );
-                    }
+                    tell_unsaved_once(state, &operation.id, &mission_id, &hold.id, why);
                     continue;
                 }
             };
@@ -1902,22 +1891,77 @@ pub(super) fn checkpoint_due(state: &DaemonState) {
             exclude: None,
             max_bytes: None,
         };
+        let operation_id = operation.id.clone();
         let state = state.clone();
         tokio::task::spawn_blocking(move || {
-            match house.checkpoint(&spec) {
-                Ok(checkpoint) => save_checkpoint(&state, &hold, checkpoint),
-                Err(error) => {
-                    let error = crate::directorates::m::repository::said_of(
-                        &spec.remote,
-                        &error.to_string(),
-                    );
-                    tracing::warn!(%error, "Mission {mission_id:?} checkpoint not saved")
-                }
-            }
+            checkpoint_to(&state, &hold, &mission_id, &operation_id, &house, spec);
             if let Ok(mut running) = CHECKPOINTING.lock() {
                 running.remove(&hold.id);
             }
         });
+    }
+}
+
+/// Tells the Mission's person once for each Run that its work is not saved, and why.
+fn tell_unsaved_once(
+    state: &DaemonState,
+    operation: &str,
+    mission_id: &str,
+    run: &str,
+    why: String,
+) {
+    // Asked again at every tick, since the address may be set meanwhile; told once.
+    let first = UNSAVED.lock().is_ok_and(|mut told| {
+        told.insert(mission_id.to_owned(), run.to_owned())
+            .as_deref()
+            != Some(run)
+    });
+    if first {
+        super::workspace_notes::tell_unsaved(state, operation, mission_id, why);
+    }
+}
+
+/// Saves one checkpoint to `spec.remote`: an address, or `station:ID`, which is a pipe to that
+/// Station's node for this one push. The record keeps the word.
+fn checkpoint_to(
+    state: &DaemonState,
+    hold: &RunHold,
+    mission_id: &str,
+    operation_id: &str,
+    house: &crate::station::safehouse::SafeHouse,
+    mut spec: CheckpointSpec,
+) {
+    let word = spec.remote.clone();
+    let lend = match crate::station::made_address::station_named(&word) {
+        Some(station) => {
+            let asked = crate::station::share::Asked::Kept {
+                operation: operation_id.to_owned(),
+                push: true,
+            };
+            match super::sharing::lend(state, station, &asked) {
+                Ok(lend) => {
+                    spec.remote = lend.address().to_owned();
+                    Some(lend)
+                }
+                Err(why) => {
+                    tell_unsaved_once(state, operation_id, mission_id, &hold.id, why);
+                    return;
+                }
+            }
+        }
+        None => None,
+    };
+    match house.checkpoint(&spec) {
+        Ok(mut checkpoint) => {
+            checkpoint.remote = word;
+            save_checkpoint(state, hold, checkpoint);
+        }
+        Err(error) => {
+            let said =
+                crate::directorates::m::repository::said_of(&spec.remote, &error.to_string());
+            let error = lend.as_ref().map_or(said.clone(), |lend| lend.said(&said));
+            tracing::warn!(%error, "Mission {mission_id:?} checkpoint not saved");
+        }
     }
 }
 
@@ -3034,6 +3078,7 @@ mod tests {
     }
 
     #[cfg(feature = "cables-mcp")]
+    #[cfg(unix)]
     #[test]
     fn the_probe_script_reaches_an_endpoint_with_curl_or_nc_and_says_when_it_has_neither() {
         use std::io::{Read, Write};

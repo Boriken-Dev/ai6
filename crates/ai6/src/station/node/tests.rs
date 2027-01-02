@@ -162,3 +162,84 @@ fn the_settings_kept_serve_a_start_that_cannot_read_the_record() {
     };
     assert!(settings::resolve(fresh.path(), Some(broken)).is_err());
 }
+
+/// A Registry that says Station `b`'s node has the key `peer`.
+struct OneStation(String);
+
+impl super::trust::Source for OneStation {
+    fn snapshot(
+        &self,
+        now: f64,
+        _floors: &std::collections::BTreeMap<String, f64>,
+    ) -> std::io::Result<super::trust::Snapshot> {
+        let mut snapshot = super::trust::Snapshot::default();
+        snapshot.taken_at = now;
+        snapshot.nodes = vec![
+            crate::directorates::registry::node_grants::StationNode::unsigned(
+                "b",
+                self.0.clone(),
+                Vec::new(),
+                "account",
+                "test",
+                now,
+            ),
+        ];
+        Ok(snapshot)
+    }
+
+    fn audit_local_grant(
+        &self,
+        _station: &str,
+        _notice: &super::trust::LocalGrantNotice,
+    ) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_station_of_the_fleet_is_granted_git_on_what_the_node_lends_and_no_one_else() {
+    use bohio::policy::Permission;
+
+    use crate::station::share::{Share, Shares};
+
+    let dir = tempfile::tempdir().unwrap();
+    let b = Identity::generate(Method::DEFAULT).unwrap();
+    let stranger = Identity::generate(Method::DEFAULT).unwrap();
+    let shares = Shares::new(dir.path().join("shared"));
+    shares.set(vec![
+        Share {
+            operation: "G".to_owned(),
+            path: "/work/g".into(),
+            stations: Vec::new(),
+        },
+        Share {
+            operation: "H".to_owned(),
+            path: "/work/h".into(),
+            stations: vec!["c".to_owned()],
+        },
+    ]);
+    let trust = super::trust::Trust::new(
+        super::trust::TrustConfig::new(
+            dir.path(),
+            "a",
+            Arc::new(OneStation(b.peer_id().to_string())),
+        )
+        .shares(shares),
+    );
+    trust.refresh().unwrap();
+
+    let grant = trust
+        .grant_of(&b.peer_id())
+        .unwrap()
+        .expect("a Station of the fleet is accepted");
+    assert!(grant.allows(Permission::Git));
+    assert_eq!(grant.git_read(), [std::path::PathBuf::from("/work/g")]);
+    assert_eq!(grant.git_write(), [dir.path().join("shared")]);
+    for other in Permission::ALL.iter().filter(|p| **p != Permission::Git) {
+        assert!(!grant.allows(*other), "{other:?} came with git");
+    }
+    assert!(
+        trust.grant_of(&stranger.peer_id()).unwrap().is_none(),
+        "a key no Station's record names was granted something"
+    );
+}

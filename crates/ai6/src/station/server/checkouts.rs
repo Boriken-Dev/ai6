@@ -2,7 +2,9 @@
 //!
 //! When an Operation this Station's own host runs has a repository address and a `path` that does
 //! not exist yet, the Station clones it into a sibling staging folder and renames it into place
-//! once whole. At most one clone runs at a time per Station; failures retry with doubling backoff
+//! once whole. The address is a server's, or `station:ID`, another Station's own checkout, which Git
+//! reaches through a pipe made for the clone ([`crate::station::share`]). At most one clone runs at
+//! a time per Station; failures retry with doubling backoff
 //! and appear as `checkout-clone` degradations with credentials masked.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +22,7 @@ use crate::bounds::{Limit, one_line_cut};
 use crate::directorates::m::placement::{Degradation, unmet_labels};
 use crate::directorates::m::repository::{Address, said_of};
 use crate::directorates::m::roster::Operation;
+use crate::station::made_address::station_named;
 use crate::station::source_reads::operation_address;
 use crate::station::sources::build_source;
 
@@ -55,7 +58,46 @@ struct CloneFailure {
 struct CloneJob {
     operation: String,
     path: PathBuf,
-    address: Address,
+    source: Source,
+}
+
+/// Where a checkout is cloned from.
+enum Source {
+    /// A server's address, from the Operation's record.
+    Address(Address),
+    /// Another Station's own checkout of the Operation, reached over the link to its node.
+    Station(String),
+}
+
+impl Source {
+    /// What the record says and the health event shows: the address, or `station:ID`.
+    fn word(&self) -> String {
+        match self {
+            Self::Address(address) => address.as_str().to_owned(),
+            Self::Station(id) => format!("{}{id}", crate::station::made_address::WORD),
+        }
+    }
+}
+
+/// The address a `git clone` is given and what it may speak.
+struct CloneFrom<'a> {
+    text: &'a str,
+    protocols: &'a str,
+    no_local: bool,
+}
+
+impl<'a> CloneFrom<'a> {
+    fn of(address: &'a Address) -> Self {
+        Self {
+            text: address.as_str(),
+            protocols: if address.is_local() {
+                "file:https:ssh"
+            } else {
+                "https:ssh"
+            },
+            no_local: address.is_local(),
+        }
+    }
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -150,12 +192,25 @@ fn run_job(state: &DaemonState, job: CloneJob) {
     if !state.stopping.load(Ordering::Acquire) {
         publish_station_check_in(&state.current());
     }
-    let result = clone_into_place(
-        &job.address,
-        &job.path,
-        &state.stopping,
-        state.station.checkout_clone_timeout,
-    );
+    let timeout = state.station.checkout_clone_timeout;
+    let result = match &job.source {
+        Source::Address(address) => {
+            clone_into_place(&CloneFrom::of(address), &job.path, &state.stopping, timeout)
+        }
+        Source::Station(id) => {
+            let asked = super::sharing::checkout_of(state, id, &job.operation);
+            let lend = asked.and_then(|asked| super::sharing::lend(state, id, &asked));
+            lend.and_then(|lend| {
+                let from = CloneFrom {
+                    text: lend.address(),
+                    protocols: lend.protocols(),
+                    no_local: false,
+                };
+                clone_into_place(&from, &job.path, &state.stopping, timeout)
+                    .map_err(|why| lend.said(&why))
+            })
+        }
+    };
     match result {
         Ok(CloneOutcome::Cloned) => {
             tracing::info!(
@@ -183,7 +238,7 @@ fn run_job(state: &DaemonState, job: CloneJob) {
             return;
         }
         Err(reason) => {
-            let masked = said_of(job.address.as_str(), &reason);
+            let masked = said_of(&job.source.word(), &reason);
             let current = state.current();
             let scheduler = &current.station.limits().scheduler;
             let mut desk = lock(&state.checkouts.state);
@@ -211,7 +266,7 @@ fn run_job(state: &DaemonState, job: CloneJob) {
                     retry_at: unix_now() + wait.as_secs_f64(),
                     reason: masked,
                     path: job.path.clone(),
-                    address: job.address.as_str().to_owned(),
+                    address: job.source.word(),
                 },
             );
         }
@@ -267,11 +322,16 @@ fn eligible_job(state: &DaemonState, operation: &Operation) -> Option<CloneJob> 
     let build = |provider: &str, settings: &crate::station::sources::SourceSettings| {
         build_source(&state.plugins, provider, settings)
     };
-    let address = operation_address(operation, &build).ok()?;
+    let source = match operation.repository.as_deref().and_then(station_named) {
+        // Its own checkout is where its path is: there is nothing to clone from.
+        Some(id) if id == state.station_id => return None,
+        Some(id) => Source::Station(id.to_owned()),
+        None => Source::Address(operation_address(operation, &build).ok()?),
+    };
     Some(CloneJob {
         operation: operation.id.clone(),
         path: path.to_owned(),
-        address,
+        source,
     })
 }
 
@@ -283,7 +343,7 @@ fn prune_failures(state: &DaemonState, failures: &mut BTreeMap<String, CloneFail
         let Some(job) = eligible_job(state, operation) else {
             return false;
         };
-        job.path == failure.path && job.address.as_str() == failure.address
+        job.path == failure.path && job.source.word() == failure.address
     });
 }
 
@@ -353,7 +413,7 @@ impl Drop for StagingDir {
 /// Clones `address` into a sibling staging folder beside `target` and renames it into place when
 /// whole, leaving any existing `target` untouched.
 fn clone_into_place(
-    address: &Address,
+    from: &CloneFrom<'_>,
     target: &Path,
     stopping: &AtomicBool,
     timeout: Duration,
@@ -406,25 +466,18 @@ fn clone_into_place(
             .arg(format!("filter.{driver}.required=false"));
     }
     command.args(["clone", "--quiet", "--no-recurse-submodules"]);
-    if address.is_local() {
+    if from.no_local {
         command.arg("--no-local");
     }
     command
         .arg("--")
-        .arg(address.as_str())
+        .arg(from.text)
         .arg(&checkout)
         .env(
             "GIT_CEILING_DIRECTORIES",
             staging.path().parent().unwrap_or(staging.path()),
         )
-        .env(
-            "GIT_ALLOW_PROTOCOL",
-            if address.is_local() {
-                "file:https:ssh"
-            } else {
-                "https:ssh"
-            },
-        )
+        .env("GIT_ALLOW_PROTOCOL", from.protocols)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_LFS_SKIP_SMUDGE", "1")
         .stdin(Stdio::null())
@@ -680,6 +733,8 @@ mod tests {
     use crate::station::server::{
         health, placement_of, publish_station_check_in, reload, schedule_intake_once,
     };
+    use crate::station::share::harness::{Fleet, Host, program, repository};
+    use crate::station::share::{Share, Shares, repository_of};
     use std::sync::Arc;
 
     fn run_git(dir: &Path, args: &[&str]) {
@@ -1174,7 +1229,7 @@ mod tests {
         crate::station::source_reads::on_disk::stands_at(&target, &bare);
         state.stopping.store(true, Ordering::Release);
         let outcome = clone_into_place(
-            &Address::local(&bare),
+            &CloneFrom::of(&Address::local(&bare)),
             &target,
             &state.stopping,
             Duration::from_secs(30),
@@ -1198,5 +1253,85 @@ mod tests {
                 "no unfinished folder left: {leftovers:?}"
             );
         }
+    }
+
+    /// Station `b` (the test's own) whose Operation `G` takes its repository from Station `a`'s
+    /// checkout, which is at another path than `b`'s, as on another host: `a`'s check-in names it.
+    fn station_b(root: &Path, repository: &str) -> (DaemonState, PathBuf, PathBuf, Host) {
+        let (a_side, b_side) = (root.join("a-side"), root.join("b-side"));
+        let checkout = b_side.join("projects").join("g");
+        let mut state = station_for(
+            root,
+            &format!(
+                "[operation.G]\npath = {:?}\nrepository = {repository:?}\n",
+                checkout.to_string_lossy()
+            ),
+            None,
+        );
+        let shares = Shares::new(a_side.join("shared"));
+        shares.set(vec![Share {
+            operation: "G".to_owned(),
+            path: a_side.join("projects").join("g"),
+            stations: Vec::new(),
+        }]);
+        let a = Host::new();
+        let fleet = Fleet::new(&state.station_id);
+        a.grant(fleet.id(), shares.grant(&state.station_id).unwrap());
+        fleet.knows("a", Ok(a.address()));
+        state.plugins = Arc::new(crate::station::plugins::Plugins::scan(&[]).station_nodes(fleet));
+        state.station.share_program = Some(PathBuf::from(program()));
+        (state, a_side, b_side, a)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_checkout_is_cloned_from_another_stations_own_checkout_with_its_unpushed_commit() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, a_side, b_side, _a) = station_b(root.path(), "station:a");
+        repository(
+            &a_side.join("projects").join("g"),
+            "README.md",
+            "only-here.txt",
+        );
+        let repository = repository_of(&a_side.join("projects").join("g")).unwrap();
+        let check_in = crate::wire::CheckIn {
+            lent_checkouts: BTreeMap::from([("G".to_owned(), repository)]),
+            ..Default::default()
+        };
+        state.intake.check_in("a", check_in).unwrap();
+        let checkout = b_side.join("projects").join("g");
+        assert!(!checkout.exists());
+
+        tend(&state);
+        wait_until_idle(&state).await;
+
+        assert_eq!(
+            fs::read_to_string(checkout.join("only-here.txt")).unwrap(),
+            "not pushed anywhere\n"
+        );
+        assert!(
+            degradations(&state).is_empty(),
+            "{:?}",
+            degradations(&state)
+        );
+        // No remote is named anywhere: the copy's own `origin` is the address Git was given, and the
+        // record keeps the word.
+        assert_eq!(
+            state.roster.operation("G").unwrap().repository.as_deref(),
+            Some("station:a")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dark_station_is_a_health_event_that_names_it_and_the_clone_is_tried_again() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, _a_side, b_side, _a) = station_b(root.path(), "station:gone");
+        tend(&state);
+        wait_until_idle(&state).await;
+        let events = degradations(&state);
+        assert_eq!(events.len(), 1, "{events:?}");
+        let said = format!("{events:?}");
+        assert!(said.contains("gone"), "{said}");
+        assert!(!b_side.join("projects").join("g").exists());
+        assert!(lock(&state.checkouts.state).failures.contains_key("G"));
     }
 }

@@ -1514,8 +1514,12 @@ impl CleanRemote {
 
 /// The protocols Git may speak for `address`: its own, when it is one Git speaks itself, and
 /// `https` and `ssh`, which the Station user's own configuration may rewrite it to. A path is read
-/// on this machine.
+/// on this machine. `ext` is for the address a Station made to reach another Station, and for no
+/// other: there it is the only one.
 pub(crate) fn protocols_of(address: &str) -> String {
+    if ai6::station::made_address::is_made(address) {
+        return "ext".to_owned();
+    }
     match address.split_once("://").map(|(scheme, _)| scheme) {
         None => "file:https:ssh".to_owned(),
         Some(own @ ("file" | "git" | "http")) => format!("{own}:https:ssh"),
@@ -1528,12 +1532,14 @@ pub(crate) fn is_remote_name(remote: &str) -> bool {
     !remote.is_empty() && !remote.contains(['/', '\\', ':'])
 }
 
-/// Whether `address` is one Git is asked to read: no option, no remote helper, one word.
+/// Whether `address` is one Git is asked to read: no option, no remote helper, one word; or the
+/// address a Station made to reach another Station, which is a remote helper and nothing else.
 pub(crate) fn is_address(address: &str) -> bool {
-    !address.is_empty()
-        && !address.starts_with('-')
-        && !address.contains("::")
-        && !address.chars().any(|c| c.is_control() || c.is_whitespace())
+    ai6::station::made_address::is_made(address)
+        || (!address.is_empty()
+            && !address.starts_with('-')
+            && !address.contains("::")
+            && !address.chars().any(|c| c.is_control() || c.is_whitespace()))
 }
 
 fn canonical(source: &str) -> Result<PathBuf, Failure> {
@@ -3046,6 +3052,23 @@ mod tests {
             ("other://git.example.invalid/x", "https:ssh"),
         ] {
             assert_eq!(protocols_of(address), allowed, "{address}");
+        }
+    }
+
+    #[test]
+    fn git_is_allowed_ext_for_the_address_a_station_made_and_for_no_other() {
+        let made = ai6::station::made_address::ext_address(
+            "/usr/local/bin/ai6",
+            &format!("4242.{}", "ab".repeat(16)),
+        );
+        assert_eq!(protocols_of(&made), "ext");
+        assert!(is_address(&made));
+        for recorded in [
+            "ext::sh -c touch% /tmp/x",
+            "ext::/bin/sh theater git-stream 1.abababababababababababababababab %S",
+        ] {
+            assert!(!is_address(recorded), "{recorded}");
+            assert_ne!(protocols_of(recorded), "ext", "{recorded}");
         }
     }
 

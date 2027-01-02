@@ -106,6 +106,7 @@ mod secret_prompts;
 mod secret_run_tests;
 mod session_variables;
 mod settings_report;
+mod sharing;
 mod sign_in;
 #[cfg(feature = "publisher")]
 mod source_reads;

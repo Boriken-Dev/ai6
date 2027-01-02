@@ -115,6 +115,10 @@ pub struct StationConfig {
     pub(super) clone_missing_checkouts: bool,
     /// How long one such clone may take (`[ops] clone_timeout`).
     pub(super) checkout_clone_timeout: Duration,
+    /// What this Station's node lends to the other Stations, and where it keeps their repositories.
+    pub(super) shares: crate::station::share::Shares,
+    /// The `ai6` Git starts to reach another Station's node; the running program when none.
+    pub(super) share_program: Option<PathBuf>,
     /// What a Run's secret tools are set to: the crate's defaults unless a test says otherwise.
     #[cfg(feature = "cables-mcp")]
     pub(super) secret_settings: Arc<coqui_acp_secrets::Settings>,
@@ -206,6 +210,12 @@ impl StationConfigBuilder {
     /// node that only dials is reached over the link it holds.
     pub fn node_links(mut self, links: crate::station::node::theater::NodeLinks) -> Self {
         self.0.node_links = links;
+        self
+    }
+
+    /// What this Station's node lends to the other Stations: the same value the node answers by.
+    pub fn shares(mut self, shares: crate::station::share::Shares) -> Self {
+        self.0.shares = shares;
         self
     }
 
@@ -417,6 +427,8 @@ impl Default for StationConfig {
             checkout_clone_timeout: crate::directorates::m::config::StationOps::default()
                 .clone_timeout
                 .0,
+            shares: Default::default(),
+            share_program: None,
             #[cfg(feature = "cables-mcp")]
             secret_settings: Arc::default(),
         }

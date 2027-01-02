@@ -37,6 +37,7 @@ use crate::directorates::registry::node_grants::{
 };
 use crate::directorates::registry::node_seal::{VaultChecker, VaultSealer};
 use crate::directorates::registry::store::AuditRecord;
+use crate::station::share::Shares;
 
 /// The last good snapshot, in the node's directory.
 pub const CACHE_FILE: &str = "grants.json";
@@ -696,6 +697,8 @@ pub struct TrustConfig {
     pub strangers_kept: usize,
     /// The time.
     pub clock: Clock,
+    /// What this node lends to the Stations of the fleet through the permission `git`.
+    pub shares: Option<Shares>,
 }
 
 impl TrustConfig {
@@ -717,7 +720,15 @@ impl TrustConfig {
             cache_life: None,
             strangers_kept: 64,
             clock: Arc::new(unix_now),
+            shares: None,
         }
+    }
+
+    /// The node lends what `shares` says to the Stations whose signed node record names their key.
+    #[must_use]
+    pub fn shares(mut self, shares: Shares) -> Self {
+        self.shares = Some(shares);
+        self
     }
 
     /// The default grant confines file operations to `roots`.
@@ -802,6 +813,7 @@ pub struct Trust {
     snapshot: RwLock<Option<Arc<Snapshot>>>,
     dark: AtomicBool,
     strangers: Mutex<VecDeque<Stranger>>,
+    shares: Option<Shares>,
 }
 
 impl std::fmt::Debug for Trust {
@@ -828,6 +840,7 @@ impl Trust {
             cache_life,
             strangers_kept,
             clock,
+            shares,
         } = config;
         let cache = settings::dir(&state_dir).join(CACHE_FILE);
         let floors_file = settings::dir(&state_dir).join(FLOORS_FILE);
@@ -865,6 +878,7 @@ impl Trust {
             dark: AtomicBool::new(kept.is_some()),
             snapshot: RwLock::new(kept),
             strangers: Mutex::new(VecDeque::new()),
+            shares,
         })
     }
 
@@ -1195,6 +1209,16 @@ impl Trust {
                     .filter(|subject| matches!(subject, NodeSubject::Station(_)))
                     .map(|subject| self.station_link_grant(subject.clone())),
             );
+            // Git and the folders it may use, lent to the fleet's Stations and to no one else.
+            if let Some(shares) = &self.shares {
+                for subject in &subjects {
+                    if let NodeSubject::Station(station) = subject
+                        && let Some(lent) = shares.grant(station)
+                    {
+                        grants.push(lent);
+                    }
+                }
+            }
             let held = snapshot
                 .grants
                 .iter()

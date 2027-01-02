@@ -743,6 +743,16 @@ enum TheaterCommand {
     /// unread, and dials again after a lost link. Ends with the agent's status, or 2 when the
     /// remote is not accepted.
     Dial(Box<dial::DialArgs>),
+    /// What Git starts to reach another Station's repository (`station:ID`): joins its standard
+    /// input and output to the pipe the Station made for that one call, and ends with the status
+    /// of the git at the far end. The Station writes the command; a person never does.
+    #[command(hide = true)]
+    GitStream {
+        /// The pipe's endpoint, `PORT.TOKEN`.
+        endpoint: String,
+        /// What Git asks for: `git-upload-pack` or `git-receive-pack`.
+        service: String,
+    },
 }
 
 /// What `ai6 theater repair` can do.
@@ -1549,7 +1559,8 @@ async fn serve(args: ServeArgs) -> ExitCode {
     for refused in &located.refused {
         eprintln!("ai6: starting degraded, {refused}");
     }
-    let (node_hosting, config_read) = host_node_in_process(&located, &opened);
+    let shares = ai6::station::share::Shares::new(opened.state_dir.join("shared"));
+    let (node_hosting, config_read) = host_node_in_process(&located, &opened, &shares);
     let node_links = ai6::station::node::theater::NodeLinks::default();
     if let Some(ai6::station::node::serve::Hosting::Serving(running, _)) = &node_hosting {
         node_links.set(Arc::clone(running.node()));
@@ -1560,6 +1571,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
     };
     let station_config = ai6::StationConfig::builder()
         .node_links(node_links)
+        .shares(shares)
         .node_handoff(node_handoff.clone())
         .node_hosting(
             node_hosting
@@ -2989,6 +3001,25 @@ fn theater_command(opens: Opens, command: TheaterCommand) -> ExitCode {
         ),
         TheaterCommand::Grants { bootstrap } => theater_grants(&bootstrap, opens),
         TheaterCommand::Repair { verb, bootstrap } => theater_repair(&bootstrap, opens, verb),
+        TheaterCommand::GitStream { endpoint, service } => git_stream(&endpoint, &service),
+    }
+}
+
+/// Runs `ai6 theater git-stream`.
+fn git_stream(endpoint: &str, service: &str) -> ExitCode {
+    match ai6::station::share::stream(
+        endpoint,
+        service,
+        std::io::stdin(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    ) {
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        Err(error) => {
+            eprintln!("ai6: {error}");
+            ExitCode::FAILURE
+        }
     }
 }
 
@@ -3004,6 +3035,33 @@ fn node_record(
     let station = station_in(located, state_dir);
     let snapshot = provider.load_degraded(&station).ok()?;
     Some(snapshot.settings.station.limits())
+}
+
+/// The Operations with a checkout that the configuration names, for a node that serves with no
+/// Station beside it to say which checkouts it lends. Empty when the configuration cannot be read.
+fn node_operations(
+    located: &Located<Bootstrap>,
+    state_dir: &Path,
+    opens: Opens,
+) -> Vec<ai6::station::share::Share> {
+    let read = || -> Option<ai6::ConfigSnapshot> {
+        let location = station_provider_location(located).ok()?;
+        let provider = open_provider(&location, &located.value, opens).ok()?;
+        provider.load_degraded(&station_in(located, state_dir)).ok()
+    };
+    read().map_or_else(Vec::new, |snapshot| {
+        snapshot
+            .roster
+            .operations()
+            .filter_map(|operation| {
+                Some(ai6::station::share::Share {
+                    operation: operation.id.clone(),
+                    path: operation.path.clone()?,
+                    stations: operation.stations.clone(),
+                })
+            })
+            .collect()
+    })
 }
 
 /// The address the node links to: `[unex] url`, else the gateway on this host. No `station_token` is
@@ -3422,6 +3480,9 @@ async fn theater_serve(
         })
     };
     let node = located.value.station.node.clone();
+    let shares = ai6::station::share::Shares::new(state_dir.join("shared"));
+    shares.set(node_operations(&located, &state_dir, opens));
+    shares.make_kept();
     let config = node_run_config(
         &station_in(&located, &state_dir),
         &state_dir,
@@ -3437,6 +3498,7 @@ async fn theater_serve(
             })
         },
     )
+    .shares(shares)
     .gateway(gateway);
     let served = {
         let stop = Arc::clone(&stop);
@@ -3475,6 +3537,7 @@ async fn theater_serve(
 fn host_node_in_process(
     located: &Located<Bootstrap>,
     opened: &Opened,
+    shares: &ai6::station::share::Shares,
 ) -> (
     Option<ai6::station::node::serve::Hosting>,
     Option<(String, ai6::ConfigSnapshot)>,
@@ -3515,6 +3578,7 @@ fn host_node_in_process(
         settings.limits,
         Arc::new(move || Ok(Arc::clone(&registry))),
     )
+    .shares(shares.clone())
     .gateway(node_gateway(located, publishing));
     let hosting = match ai6::station::node::serve::host_unless_held(&opened.state_dir, || {
         ai6::station::node::run::start_node(&config)

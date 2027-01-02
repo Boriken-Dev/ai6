@@ -205,6 +205,7 @@ pub(super) async fn scheduler_loop(base: DaemonState) {
             });
         }
         checkouts::tend(&state);
+        super::sharing::keep(&state);
         #[cfg(feature = "cables-mcp")]
         {
             green_ink::deliver_decisions(&state).await;

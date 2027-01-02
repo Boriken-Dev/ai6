@@ -192,6 +192,13 @@ pub(crate) fn operation_address(
     }
     // The record's own `repository` wins over any Source's page.
     if let Some(address) = &operation.repository {
+        if let Some(station) = crate::station::made_address::station_named(address) {
+            return Err(format!(
+                "Operation {} takes its repository from Station {station}'s own checkout, which \
+                 no server address names",
+                operation.id
+            ));
+        }
         return Address::parse_setting(address);
     }
     let web = source_setups(operation, &SourceLimits::default())

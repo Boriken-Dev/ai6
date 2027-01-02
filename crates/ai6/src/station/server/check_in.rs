@@ -240,6 +240,7 @@ pub(super) fn publish_station_check_in(state: &DaemonState) {
     check_in.found_libraries = found_libraries(state);
     check_in.degraded = health::degradations(state);
     check_in.fetching_checkouts = checkouts::fetching(state);
+    check_in.lent_checkouts = super::sharing::lent(state);
     check_in.certificate_due = state.station.credentials.accounts.logins.certificate().due;
     check_in.build = Some(env!("AI6_BUILD").to_owned());
     health::check_in_facts(state, &mut check_in);

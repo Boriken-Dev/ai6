@@ -27,6 +27,7 @@ pub mod identity;
 #[cfg(feature = "daemon")]
 pub(crate) mod issues;
 pub mod limits;
+pub mod made_address;
 #[cfg(feature = "host-node")]
 pub mod node;
 #[cfg(all(test, feature = "publisher"))]
@@ -62,6 +63,8 @@ pub mod served;
 pub mod server;
 #[doc(hidden)]
 pub mod settings_status;
+#[cfg(feature = "host-node")]
+pub mod share;
 #[cfg(feature = "daemon")]
 pub mod sign_in;
 #[cfg(feature = "daemon")]
