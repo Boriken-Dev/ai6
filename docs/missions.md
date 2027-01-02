@@ -1401,6 +1401,10 @@ its own (the copy's own `.git`, and the `config`, hooks, `core.fsmonitor`, filte
 programs of its repository are not used), and a copy whose `.git` is not the one the Station made is kept and reported,
 with the one line a person puts back. With no address to save to, the Mission's
 timeline says so once a Run (`safe-house.not-checkpointed`) and the work goes on unsaved. A
+checkpoint remote of `station:ID` is a bare repository that Station keeps for the Operation, reached
+over the link between the Stations' nodes with no public push; a Station that is off, dark or does
+not lend it is said in the same way, naming it, and is tried at the next save (see
+[Sharing a project's source between Stations](operations.md#sharing-a-projects-source-between-stations)). A
 checkpoint an older build recorded under a remote name is read at the address of the Operation's
 record, and refused with a reason when there is none. The
 next run's safe house is then a new worktree on that branch at that commit, so the

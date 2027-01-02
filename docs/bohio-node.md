@@ -361,6 +361,20 @@ record per file.
 names, since `access = { station = "<id>" }` reaches the same host through the node, with the grants
 and the audit AI6 keeps.
 
+## Git between Stations
+
+A node lends the other Stations of the fleet, the ones whose signed node record names their key, the
+permission `git` (Bohío's git over a link) and nothing else
+with it: read on the checkout (`path`) of each Operation of the roster whose `stations` let that
+Station have it, and read and write on the folder `shared/` of its state directory, where the bare
+repositories it keeps for `checkpoint_remote = "station:ID"` are made by the first push. A path
+outside those folders is refused by the node. The asking Station opens the stream itself over the
+link it holds and hands it to one Git through a pipe made for that call; it serves no Bohío control
+endpoint, and no program of Bohío's is installed. What each address does is in
+[Operations](operations.md#sharing-a-projects-source-between-stations). Git runs as the account of
+each node: a checkout that belongs to another account is refused by `safe.directory`, and the
+reason says so.
+
 ## Repair from the host
 
 `ai6 theater repair` is the way in that works on a Station that is dead. Each verb prints one JSON

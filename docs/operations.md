@@ -82,6 +82,41 @@ Operation and git's own reason, with any credential in an address masked. Automa
 by default; `clone_missing = false` on the Operation or `[ops] clone_missing = false` on the
 `station` record turns it off live without a restart.
 
+### Sharing a project's source between Stations
+
+A project's source can travel from Station to Station with no public push, over the links the
+Stations' nodes already have ([the node](bohio-node.md#git-between-stations)). The address
+`station:ID` names a Station of the fleet and is understood in two places:
+
+- `repository = "station:station-a"` clones, and a missing checkout is made, from that Station's own
+  checkout of the Operation (its `path` there, which each Station says in its check-in), its commits
+  that no remote has included; its uncommitted files are not. A Station never clones from itself,
+  and a checkout that is a linked Git worktree is not lent: its repository is elsewhere.
+- `workspace.settings.checkpoint_remote = "station:station-b"` saves each running Mission's work to a
+  bare repository that Station keeps for the Operation (`shared/ID.git` under its state folder),
+  which the first save makes. A run that goes on at another Station fetches from it, with its
+  uncommitted files and without the folders `.gitignore` leaves out (a build folder does not travel).
+
+The record, the Reports and the timelines keep `station:ID`. What Git is given for one call is a
+program it starts, `ai6 theater git-stream`, which the Station made a pipe for: the pipe is for that
+call and that repository, answers the first Git that brings its token, and is closed after it.
+Nothing of Bohío's own control endpoint is served, and `ext` is allowed to Git for an address of that
+shape only. Each Station's node lends the other Stations of the fleet the permission `git`: to read
+the checkouts of the Operations whose `stations` let them have it, and to read and write the folder
+of repositories it keeps, and no other right.
+
+A Station that is off or dark, a Station whose node does not grant this one, git missing there, no
+such checkout, or a checkout that belongs to another account than the one its node runs as
+(`safe.directory`) is a plain reason that names the Station: a `checkout-clone` health event tried
+again with a growing wait, or a checkpoint the Mission's timeline says was not saved. The Mission
+goes on. A node run by `ai6 theater serve` on its own lends the checkouts the configuration named
+when it started and the kept repositories; one the Station serves itself follows the roster.
+
+`station:ID` is not the only address that needs no public server. A folder both Stations mount (NFS,
+SMB) is an address too: the path of a bare repository on it is a `checkpoint_remote`, and the
+Operation's `path` may be on it. A bare repository on a shared folder is fine; two Stations working in
+one checkout on it are not, since each one's Git and safe houses assume the folder is theirs alone.
+
 ## The record's keys
 
 Every key an `operation` record takes. The sections below say more about the ones that
@@ -95,7 +130,7 @@ need it.
 | `parent` | none | **Parent Operation.** The Operation this one sits under. It takes its parent's settings unless told not to. |
 | `inherit` | `true` | **Take settings from the parent.** Layer this Operation's settings over its parent's. Off, it takes no settings from them; access, account pools and Cables still follow the tree. |
 | `path` | none | **Checkout path.** The project's checkout on the Station, such as /srv/projects/alpha. Leave it empty for work on a Theater. |
-| `repository` | none | **Repository address.** Where the project's repository is read from, such as `https://git.example.com/team/alpha`: an `https` or `ssh` address with no password or token, and a plain user only in an `ssh` one (the Station's own credentials sign in). The Station checks a branch deliverable and answers a Run's `repo_ref` against it, never against what the checkout says. It wins over a Source's repository page; a child Operation does not take its parent's, because a child with its own checkout path is another repository. |
+| `repository` | none | **Repository address.** Where the project's repository is read from, such as `https://git.example.com/team/alpha`: an `https` or `ssh` address with no password or token, and a plain user only in an `ssh` one (the Station's own credentials sign in). `station:ID` names another Station's own checkout instead, which only a missing checkout is cloned from (see [Sharing a project's source between Stations](#sharing-a-projects-source-between-stations)): no server address is known then, so a branch deliverable reads as unprobed. The Station checks a branch deliverable and answers a Run's `repo_ref` against it, never against what the checkout says. It wins over a Source's repository page; a child Operation does not take its parent's, because a child with its own checkout path is another repository. |
 | `clone_missing` | `true` | **Clone missing checkout.** Clone the repository to the checkout path in the background on a Station whose host runs this Operation when the path does not exist yet. Off, Stations keep this Operation's checkout by hand and never clone it themselves. |
 | `theater` | none | **Theater.** The Theater where the project is, when it is not on the Station. |
 | `trial_theater` | none | **Trial Theater.** The ephemeral Theater template a trial runs in instead of the one above. Without it a trial uses that one, and is refused when its container options mount a volume or pass an environment variable (`-v`, `-e`, `--mount`), which would reach the Operation's own files or secrets. |
@@ -153,7 +188,7 @@ provider's schema:
 | `settings.base` | `HEAD` | Revision a safe house starts from. One that names a branch of the remote `origin` (`origin/main`) is asked for and fetched first, [below](#a-base-on-a-remote) |
 | `settings.branch` | `{id}-{slug}` | Branch name template; `{id}`, `{slug}` and `{operation}` are filled in |
 | `settings.isolate` | `true` | Each Mission has a copy (a Git worktree) with a branch of its own. The Station makes, reads, saves and removes it through a git directory of its own, so nothing the checkout's or the copy's configuration, hooks, attributes or submodules name is started by the Station; the Run's own Git goes by them as usual. An object a partial clone lacks, or a Git LFS file the checkout does not have, is fetched from the Operation's `repository`, and is an error without one. The server a project's `.lfsconfig` names is not asked: run `git lfs fetch` in the checkout, or set `lfs.url` in the Station user's own Git configuration. `false` works in `source` itself instead of a separate copy: no branch of its own, no checkpoints, never removed. The Station reads the work there through a git directory of its own, so nothing the checkout's configuration, hooks or submodules name is started; its line-ending, ignore, file-mode and diff-layout settings hold. A changed Git LFS file shows as its pointer; one of another filter that only the checkout defines shows as the file holds it. Either way every Run of the Operation can write the repository of `source` (its objects, branches and Git LFS files), which later Missions start from: give work that must not reach another Mission's an Operation with a checkout of its own, made with `git clone --no-local` |
-| `settings.checkpoint_remote` | none | A Git remote each running Mission's safe house is checkpointed to, on its own branch, so a later run on another Station starts from its work. An address (URL or path) is used as written; a bare name such as `origin` stands for the address of the Operation's record (`repository`, else its first repository Source's page), and with none the save is skipped, which the Mission's timeline says (`safe-house.not-checkpointed`), since the copy's own configuration, which a Run can write, would otherwise choose where it goes. Unset pushes nothing |
+| `settings.checkpoint_remote` | none | A Git remote each running Mission's safe house is checkpointed to, on its own branch, so a later run on another Station starts from its work. An address (URL or path) is used as written; `station:ID` is a bare repository that Station keeps for the Operation (see [Sharing a project's source between Stations](#sharing-a-projects-source-between-stations)); a bare name such as `origin` stands for the address of the Operation's record (`repository`, else its first repository Source's page), and with none the save is skipped, which the Mission's timeline says (`safe-house.not-checkpointed`), since the copy's own configuration, which a Run can write, would otherwise choose where it goes. Unset pushes nothing |
 | `settings.checkpoint_secs` | `300` | Seconds between checkpoints while a Run runs. Must be above zero |
 | `settings.allow_rewritten_base` | `false` | `git` refuses to publish work whose base branch was force-pushed since the Mission began (the branch no longer holds the commit the work started from), or whose own history no longer descends from that commit, and the refusal names the commits. `true` publishes such work anyway, and the Station reports it |
 

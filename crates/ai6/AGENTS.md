@@ -7485,6 +7485,40 @@ impl Cover {
 }
 ```
 
+## Sharing source between Stations (`ai6::station::made_address`, no feature; `ai6::station::share`, feature `host-node`)
+
+`repository = "station:ID"` (an Operation) and `workspace.settings.checkpoint_remote = "station:ID"` name a Station of the
+fleet. Records keep the word; what Git is given for one call is an `ext::` address of one shape, which the git
+safe house lets Git follow and no other.
+
+```rust
+// station::made_address
+pub const WORD: &str;                                              // "station:"
+pub fn station_named(text: &str) -> Option<&str>;                  // exactly `station:ID`, ID of letters, digits . _ -
+pub fn kept_name(operation: &str) -> Result<String, String>;       // "<operation>.git"
+pub fn ext_address(program: &str, endpoint: &str) -> String;       // ext::<ai6> theater git-stream PORT.TOKEN %S
+pub fn is_made(text: &str) -> bool;                                // that shape, the program an absolute `ai6`
+
+// station::share
+pub struct Share { pub operation: String, pub path: PathBuf, pub stations: Vec<String> }
+pub struct Folders { pub read: Vec<PathBuf>, pub write: Vec<PathBuf> }
+pub struct Shares;                                                 // clone = same handle; node and Station hold one
+impl Shares {
+    pub fn new(kept: impl Into<PathBuf>) -> Self;                  // the folder of the bare repositories this Station keeps
+    pub fn set(&self, operations: Vec<Share>);                     // the checkouts lent; the Station says it every tick
+    pub fn folders(&self, asker: &str) -> Folders;                 // read: checkouts whose `stations` let `asker` have them; write: kept
+    pub fn grant(&self, asker: &str) -> Option<Grant>;             // `git` with those folders, no other permission
+}
+pub fn repository_of(path: &Path) -> Option<String>;               // `<checkout>/.git`, what `CheckIn::lent_checkouts` says; None for a linked worktree
+pub enum Asked { Checkout { path: String }, Kept { operation: String, push: bool } }   // path: on the other host, from its check-in
+pub struct Sharing;                                                // over StationNodes, the running `ai6`, Shares
+impl Sharing { pub fn lend(&self, station: &str, asked: &Asked) -> Result<Lend, String>; }   // Err names the Station
+pub struct Lend;                                                   // address(), protocols() (`GIT_ALLOW_PROTOCOL`), said(text); dropping closes the pipe
+pub struct Pipe;                                                   // one loopback listener, one token, one call; never Bohio's control endpoint
+pub fn stream(endpoint: &str, service: &str, stdin, stdout, stderr) -> io::Result<i32>;   // `ai6 theater git-stream`
+// node::trust::TrustConfig::shares, node::run::RunConfig::shares: the node grants the fleet's Stations `Shares::grant`
+```
+
 ## Station daemon (`ai6::station::server`)
 
 `DEFAULT_MAX_CONCURRENT_MISSIONS` is `4`. Without a pin, a Station chooses a harness's
