@@ -199,8 +199,11 @@ fn copy_file(source: &Path, target: &Path) -> io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let written = options
         .open(&part)
-        .and_then(|mut file| io::copy(&mut source, &mut file))
-        .and_then(|_| fs::rename(&part, target));
+        .and_then(|mut file| {
+            io::copy(&mut source, &mut file)?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&part, target));
     if written.is_err() {
         let _ = fs::remove_file(&part);
     }
