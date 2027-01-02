@@ -68,6 +68,20 @@ is refused for that Station with the usual "no checkout" reason, naming the Stat
 `ai6ctl operations show ID --effective --station S` prints the `checkout` path that Station
 reads.
 
+When an Operation this Station's own host runs has a `repository` (or a repository Source's page)
+and its `path` does not exist here yet, the Station clones the repository there in the background
+as its own user, one clone at a time, and advertises the checkout only once the clone is whole.
+The clone runs into a staging folder beside the target and is renamed into place when finished, so
+a stopped clone never counts as a checkout and stopping the Station stops the clone and removes
+the unfinished folder. An existing path is never touched, even when it is empty or not a
+repository; two Stations sharing a folder drop the losing copy if the target appears before the
+rename. While a clone runs, placement says the Station is fetching the project rather than that it
+has none, and the Station keeps checking in and running other Missions meanwhile. A failure is
+tried again with a growing wait and reported as a `checkout-clone` health event naming the
+Operation and git's own reason, with any credential in an address masked. Automatic cloning is on
+by default; `clone_missing = false` on the Operation or `[ops] clone_missing = false` on the
+`station` record turns it off live without a restart.
+
 ## The record's keys
 
 Every key an `operation` record takes. The sections below say more about the ones that
@@ -82,6 +96,7 @@ need it.
 | `inherit` | `true` | **Take settings from the parent.** Layer this Operation's settings over its parent's. Off, it takes no settings from them; access, account pools and Cables still follow the tree. |
 | `path` | none | **Checkout path.** The project's checkout on the Station, such as /srv/projects/alpha. Leave it empty for work on a Theater. |
 | `repository` | none | **Repository address.** Where the project's repository is read from, such as `https://git.example.com/team/alpha`: an `https` or `ssh` address with no password or token, and a plain user only in an `ssh` one (the Station's own credentials sign in). The Station checks a branch deliverable and answers a Run's `repo_ref` against it, never against what the checkout says. It wins over a Source's repository page; a child Operation does not take its parent's, because a child with its own checkout path is another repository. |
+| `clone_missing` | `true` | **Clone missing checkout.** Clone the repository to the checkout path in the background on a Station whose host runs this Operation when the path does not exist yet. Off, Stations keep this Operation's checkout by hand and never clone it themselves. |
 | `theater` | none | **Theater.** The Theater where the project is, when it is not on the Station. |
 | `trial_theater` | none | **Trial Theater.** The ephemeral Theater template a trial runs in instead of the one above. Without it a trial uses that one, and is refused when its container options mount a volume or pass an environment variable (`-v`, `-e`, `--mount`), which would reach the Operation's own files or secrets. |
 | `config` | none | **Project settings directory.** Where this project's own settings are, when they are not in its checkout's `.ai6`. |

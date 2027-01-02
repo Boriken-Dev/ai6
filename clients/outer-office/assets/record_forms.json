@@ -57,6 +57,14 @@
           "description": "Where the project's repository is read from, such as `https://git.example.com/team/alpha`: an `https` or `ssh` address with no password or token, and a plain user only in an `ssh` one (the Station's own credentials sign in). The Station checks a branch deliverable and answers a Run's `repo_ref` against it, never against what the checkout says. It wins over a Source's repository page; a child Operation does not take its parent's, because a child with its own checkout path is another repository.",
           "x-section": "checkout"
         },
+        "clone_missing": {
+          "type": "boolean",
+          "title": "Clone missing checkout",
+          "description": "Clone the repository to the checkout path in the background on a Station whose host runs this Operation when the path does not exist yet. Off, Stations keep this Operation's checkout by hand and never clone it themselves.",
+          "x-section": "checkout",
+          "x-advanced": true,
+          "default": true
+        },
         "theater": {
           "type": [
             "string",
@@ -17756,13 +17764,20 @@
               "title": "Checkout paths",
               "description": "Where this Station keeps the checkout of an Operation, by Operation: replaces the Operation's own `path` on this Station, so one Operation serves hosts whose path conventions differ and no one absolute path names the checkout on all of them. A relative path is rooted at `base`. Default: none, the Operation's `path` is used.",
               "default": {}
+            },
+            "clone_missing": {
+              "type": "boolean",
+              "title": "Clone missing checkouts",
+              "description": "Clone an Operation's repository to its missing checkout path on this Station in the background, as the Station's own user. Off, this Station keeps its checkouts by hand and never clones one itself.",
+              "default": true
             }
           },
           "additionalProperties": false,
           "title": "Where this Station keeps Operations",
           "description": "`[ops]`: where this Station keeps Operations.",
           "default": {
-            "paths": {}
+            "paths": {},
+            "clone_missing": true
           }
         },
         "partial_line_bytes": {
