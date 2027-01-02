@@ -23,6 +23,7 @@ use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
+use guatiao::{FromValue, Schema};
 use serde::de::DeserializeOwned;
 
 use crate::queued::QueuedThrough;
@@ -143,6 +144,29 @@ impl<T: DeserializeOwned> Supply for Option<Json<T>> {
     fn supply(context: &Context) -> Result<Self, Box<Response>> {
         match context.body {
             Some(_) => Json::<T>::supply(context).map(Some),
+            None => Ok(None),
+        }
+    }
+}
+
+impl<T: FromValue + Schema> Supply for crate::answer::Input<T> {
+    fn supply(context: &Context) -> Result<Self, Box<Response>> {
+        let body = context
+            .body
+            .clone()
+            .ok_or_else(|| Box::new(StatusCode::BAD_REQUEST.into_response()))?;
+        let text = serde_json::to_string(&body)
+            .map_err(|_| Box::new(StatusCode::BAD_REQUEST.into_response()))?;
+        crate::answer::decode_input(Some(crate::answer::JSON_MEDIA_TYPE), text.as_bytes())
+            .map(crate::answer::Input)
+            .map_err(|rejection| Box::new(rejection.into_response()))
+    }
+}
+
+impl<T: FromValue + Schema> Supply for Option<crate::answer::Input<T>> {
+    fn supply(context: &Context) -> Result<Self, Box<Response>> {
+        match context.body {
+            Some(_) => crate::answer::Input::<T>::supply(context).map(Some),
             None => Ok(None),
         }
     }

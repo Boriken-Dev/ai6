@@ -33,10 +33,10 @@ use ai6::directorates::registry::mission_ids::is_uid;
 use ai6::directorates::registry::mission_issues::LinkState;
 use ai6::{Authorizer, Person, SourcePage};
 use ai6_diptel::{MissionId, OperationId};
-use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::HeaderMap;
+use axum::response::Response;
+use guatiao::{Schema, ToValue};
 use serde::Serialize;
 
 use crate::compartments::CompartmentAccess;
@@ -49,7 +49,7 @@ use crate::{
 
 /// A linked issue a Mission reference leads to.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, Schema)]
 pub(crate) struct LinkedIssue {
     /// `TRACKER:ITEM`, as every route under the Mission names it.
     pub(crate) issue: String,
@@ -66,7 +66,7 @@ pub(crate) struct LinkedIssue {
 
 /// The board one of an Operation's Sources names.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, Schema)]
 pub(crate) struct Board {
     /// The Source instance.
     pub(crate) tracker: String,
@@ -78,7 +78,7 @@ pub(crate) struct Board {
 
 /// One span of a document's body the gateway resolved for its reader.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, Schema)]
 pub(crate) struct Reference {
     /// Where the span starts in `markdown`, in characters.
     pub(crate) start: usize,
@@ -99,15 +99,17 @@ pub(crate) struct Reference {
     pub(crate) operation: Option<String>,
     /// A Mission's linked issues.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[map(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) issues: Vec<LinkedIssue>,
     /// The boards of the Operation's Sources, for a Mission or an Operation.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[map(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) boards: Vec<Board>,
 }
 
 /// A document as the gateway serves it.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, Schema)]
 pub(crate) struct Document {
     /// Frontmatter the gateway wrote, then the author's body.
     pub(crate) markdown: String,
@@ -117,6 +119,7 @@ pub(crate) struct Document {
     pub(crate) trackers: Vec<String>,
     /// References past `[text] document_references`, left as text.
     #[serde(skip_serializing_if = "is_zero")]
+    #[map(default, skip_serializing_if = "is_zero")]
     pub(crate) omitted_references: usize,
 }
 
@@ -710,46 +713,9 @@ impl Draft {
     }
 }
 
-/// Whether the request prefers the Markdown alone: `text/markdown` named in `Accept` before
-/// JSON (or a wildcard) is.
-pub(crate) fn wants_markdown(headers: &HeaderMap) -> bool {
-    let Some(accept) = headers
-        .get(header::ACCEPT)
-        .and_then(|value| value.to_str().ok())
-    else {
-        return false;
-    };
-    for range in accept.split(',') {
-        let media = range.split(';').next().unwrap_or("").trim();
-        if media.eq_ignore_ascii_case("text/markdown") {
-            return true;
-        }
-        if media.eq_ignore_ascii_case("application/json") || media.contains('*') {
-            return false;
-        }
-    }
-    false
-}
-
-/// `document` as the request asked for it: the JSON form, or the Markdown alone.
+/// `document` as the request asked for it: Markdown alone, guatiao wire, JSON, YAML or TOML.
 pub(crate) fn respond(headers: &HeaderMap, document: Document) -> Response {
-    let vary = (header::VARY, HeaderValue::from_static("accept"));
-    if wants_markdown(headers) {
-        (
-            StatusCode::OK,
-            [
-                (
-                    header::CONTENT_TYPE,
-                    HeaderValue::from_static("text/markdown; charset=utf-8"),
-                ),
-                vary,
-            ],
-            document.markdown,
-        )
-            .into_response()
-    } else {
-        ([vary], Json(document)).into_response()
-    }
+    crate::answer::answer_document(headers, &document, &document.markdown)
 }
 
 // ---- frontmatter -------------------------------------------------------------------------
@@ -1733,17 +1699,18 @@ mod tests {
 
     #[test]
     fn markdown_is_wanted_only_when_it_is_named_before_json() {
+        use axum::http::{HeaderValue, header};
         let accept = |value: &str| {
             let mut headers = HeaderMap::new();
             headers.insert(header::ACCEPT, HeaderValue::from_str(value).unwrap());
-            wants_markdown(&headers)
+            crate::answer::prefers_markdown(&headers)
         };
         assert!(accept("text/markdown"));
         assert!(accept("Text/Markdown; charset=utf-8, application/json"));
         assert!(!accept("application/json, text/markdown"));
         assert!(!accept("*/*"));
         assert!(!accept("text/html"));
-        assert!(!wants_markdown(&HeaderMap::new()));
+        assert!(!crate::answer::prefers_markdown(&HeaderMap::new()));
     }
 
     #[test]
