@@ -670,6 +670,7 @@ mod tests {
             clock: Clock::system(),
             vetting: Default::default(),
             models: Default::default(),
+            checkouts: Default::default(),
             usage_reads: Default::default(),
             failed_routes: Default::default(),
             capacity_seen: Default::default(),

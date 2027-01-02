@@ -111,6 +111,8 @@ pub struct StationConfig {
     pub(super) runner_pins: Option<(crate::PinSet, crate::PluginProfile)>,
     /// The `station` record's tables: what bounds and paces the Station's work.
     pub(super) limits: Arc<StationLimits>,
+    /// Whether this Station clones missing Operation checkouts in the background (`[ops] clone_missing`).
+    pub(super) clone_missing_checkouts: bool,
     /// What a Run's secret tools are set to: the crate's defaults unless a test says otherwise.
     #[cfg(feature = "cables-mcp")]
     pub(super) secret_settings: Arc<coqui_acp_secrets::Settings>,
@@ -409,6 +411,7 @@ impl Default for StationConfig {
             protected_paths: Vec::new(),
             runner_pins: None,
             limits: Arc::default(),
+            clone_missing_checkouts: true,
             #[cfg(feature = "cables-mcp")]
             secret_settings: Arc::default(),
         }
@@ -778,6 +781,7 @@ queue = 1
             clock: Clock::system(),
             vetting: Default::default(),
             models: Default::default(),
+            checkouts: Default::default(),
             usage_reads: Default::default(),
             failed_routes: Default::default(),
             capacity_seen: Default::default(),

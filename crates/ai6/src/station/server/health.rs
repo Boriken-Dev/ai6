@@ -755,6 +755,7 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
         ));
     }
     found.extend(super::assessing::degradations(state));
+    found.extend(super::checkouts::degradations(state));
     for id in orphaned(state) {
         found.push(Degradation::new(
             "orphaned-claim",

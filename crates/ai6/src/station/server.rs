@@ -26,6 +26,7 @@ mod charges;
 mod check_in;
 #[cfg(test)]
 mod check_in_cost_tests;
+mod checkouts;
 mod compaction;
 #[cfg(feature = "cables-mcp")]
 mod compartments;
@@ -448,6 +449,7 @@ fn apply_runtime_parts(
         .csi_bytes(runtime.terminal_output.csi_bytes)
         .build();
     parts.station.limits = Arc::new(runtime.limits());
+    parts.station.clone_missing_checkouts = runtime.ops.clone_missing;
     if let Some(caches) = &runtime.safe_house_caches {
         parts.station.hygiene = std::mem::take(&mut parts.station.hygiene)
             .into_builder()
@@ -1032,6 +1034,7 @@ where
         clock: Clock::system(),
         vetting: Default::default(),
         models: Default::default(),
+        checkouts: Default::default(),
         usage_reads: Default::default(),
         failed_routes: Default::default(),
         capacity_seen: Default::default(),
@@ -1116,6 +1119,7 @@ where
     state.stopping.store(true, Ordering::Release);
     let shutdown_wait = state.station.limits().scheduler.shutdown_wait.0;
     let _ = tokio::time::timeout(shutdown_wait, scheduler).await;
+    checkouts::stop_and_wait(&state, shutdown_wait).await;
     #[cfg(all(feature = "daemon", feature = "station-tls"))]
     if let Some(peering) = peering {
         let _ = tokio::time::timeout(shutdown_wait, peering).await;
@@ -1301,6 +1305,8 @@ struct DaemonState {
     vetting: Arc<vetting::VettingDesk>,
     /// The models each account and route may use, as their handlers last said.
     models: Arc<models::ModelBoard>,
+    /// Missing Operation checkouts this Station is cloning, or failed to clone.
+    checkouts: Arc<checkouts::CheckoutDesk>,
     /// The readings of pool accounts' usage this Station keeps, and the one it is making of each.
     usage_reads: Arc<usage_reads::UsageReads>,
     /// Routes whose start failed for a queued Mission.

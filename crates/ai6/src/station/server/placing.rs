@@ -235,6 +235,7 @@ pub(super) fn placement_of(
             // This Station's own record is as fresh as its last give-back, not its last check-in.
             if record.station() == state.station_id {
                 facts.declined = health::declined_here(state, now).into_keys().collect();
+                facts.fetching_checkouts = checkouts::fetching(state);
             }
             facts
         })
@@ -751,6 +752,7 @@ mod tests {
             clock: Clock::system(),
             vetting: Default::default(),
             models: Default::default(),
+            checkouts: Default::default(),
             usage_reads: Default::default(),
             failed_routes: Default::default(),
             capacity_seen: Default::default(),
