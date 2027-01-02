@@ -1683,6 +1683,7 @@ are not where the Operation's `path` says.
 | `base` | see meaning | **Operations directory.** The directory this Station reads an Operation's relative `path`, `config` and `workspace.source` from, so one Operation record serves Stations whose file systems differ (a Windows outstation, a Linux server). An absolute path is kept as written. Default: none, and a relative path is the Station's working directory's. |
 | `paths` | none | **Checkout paths.** Where this Station keeps the checkout of an Operation, by Operation: replaces the Operation's own `path` on this Station, so one Operation serves hosts whose path conventions differ and no one absolute path names the checkout on all of them. A relative path is rooted at `base`. Default: none, the Operation's `path` is used. |
 | `clone_missing` | `true` | **Clone missing checkouts.** Clone an Operation's repository to its missing checkout path on this Station in the background, as the Station's own user. Off, this Station keeps its checkouts by hand and never clones one itself. |
+| `clone_timeout` | 600 | **Longest clone.** Seconds the clone of one missing checkout may take. One that takes longer is stopped, its unfinished folder removed, and it is tried again later. |
 <!-- schema:record.station.ops:end -->
 
 The `cables` record takes `grants`, `inbound` and `channels`, and the relay's limits:

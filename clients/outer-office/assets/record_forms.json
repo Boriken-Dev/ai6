@@ -17770,6 +17770,14 @@
               "title": "Clone missing checkouts",
               "description": "Clone an Operation's repository to its missing checkout path on this Station in the background, as the Station's own user. Off, this Station keeps its checkouts by hand and never clones one itself.",
               "default": true
+            },
+            "clone_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest clone",
+              "description": "Seconds the clone of one missing checkout may take. One that takes longer is stopped, its unfinished folder removed, and it is tried again later.",
+              "default": 600.0
             }
           },
           "additionalProperties": false,
@@ -17777,7 +17785,8 @@
           "description": "`[ops]`: where this Station keeps Operations.",
           "default": {
             "paths": {},
-            "clone_missing": true
+            "clone_missing": true,
+            "clone_timeout": 600.0
           }
         },
         "partial_line_bytes": {

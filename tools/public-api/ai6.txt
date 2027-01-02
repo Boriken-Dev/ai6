@@ -1666,7 +1666,11 @@ impl core::fmt::Debug for ai6::SqlProvider
 pub fn ai6::SqlProvider::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct ai6::directorates::m::config::StationOps
 pub ai6::directorates::m::config::StationOps::base: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::config::StationOps::clone_missing: bool
+pub ai6::directorates::m::config::StationOps::clone_timeout: ai6::bounds::Seconds
 pub ai6::directorates::m::config::StationOps::paths: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+impl core::default::Default for ai6::directorates::m::config::StationOps
+pub fn ai6::directorates::m::config::StationOps::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::config::StationPin
 pub ai6::directorates::m::config::StationPin::file: alloc::string::String
 pub ai6::directorates::m::config::StationPin::held: alloc::string::String
@@ -1924,6 +1928,8 @@ pub fn ai6::directorates::m::config::SignInProviderSetters::config(self, impl co
 pub fn ai6::directorates::m::config::SignInProviderSetters::provider(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub trait ai6::directorates::m::config::StationOpsSetters: coqui_builder::builder::Holds<ai6::directorates::m::config::StationOps> + core::marker::Sized
 pub fn ai6::directorates::m::config::StationOpsSetters::base(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
+pub fn ai6::directorates::m::config::StationOpsSetters::clone_missing(self, bool) -> Self
+pub fn ai6::directorates::m::config::StationOpsSetters::clone_timeout(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::m::config::StationOpsSetters::paths(self, impl core::convert::Into<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>>) -> Self
 pub trait ai6::directorates::m::config::StationRuntimeSetters: coqui_builder::builder::Holds<ai6::directorates::m::config::StationRuntime> + core::marker::Sized
 pub fn ai6::directorates::m::config::StationRuntimeSetters::accounts(self, impl core::convert::Into<ai6::station::limits::AccountLimits>) -> Self
@@ -2778,6 +2784,7 @@ pub ai6::directorates::m::placement::StationFacts::capacity: usize
 pub ai6::directorates::m::placement::StationFacts::charge_gap: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::placement::StationFacts::checkouts: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::placement::StationFacts::declined: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::placement::StationFacts::fetching_checkouts: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::placement::StationFacts::handlers: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ai6::directorates::m::placement::StationFacts::healthy: bool
 pub ai6::directorates::m::placement::StationFacts::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
@@ -3987,6 +3994,7 @@ pub fn ai6::directorates::m::roster::ModelCheckSettings::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::roster::Operation
 pub ai6::directorates::m::roster::Operation::budget: ai6::directorates::medical::usage::Budget
 pub ai6::directorates::m::roster::Operation::clearance: alloc::string::String
+pub ai6::directorates::m::roster::Operation::clone_missing: bool
 pub ai6::directorates::m::roster::Operation::config: core::option::Option<std::path::PathBuf>
 pub ai6::directorates::m::roster::Operation::cover: alloc::string::String
 pub ai6::directorates::m::roster::Operation::cover_identity: core::option::Option<ai6::directorates::m::roster::CoverIdentity>
@@ -20565,6 +20573,7 @@ pub ai6::wire::CheckIn::controls: core::option::Option<ai6::wire::ControlLivenes
 pub ai6::wire::CheckIn::declined: alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>
 pub ai6::wire::CheckIn::degraded: alloc::vec::Vec<ai6::directorates::m::placement::Degradation>
 pub ai6::wire::CheckIn::failed_starts: alloc::vec::Vec<ai6::wire::FailedStart>
+pub ai6::wire::CheckIn::fetching_checkouts: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::CheckIn::found_libraries: alloc::vec::Vec<ai6::providers::FoundLibrary>
 pub ai6::wire::CheckIn::head_of_station: core::option::Option<ai6::directorates::registry::logbook::StationReport>
 pub ai6::wire::CheckIn::intake_non_default: alloc::vec::Vec<ai6_diptel::station::SettingsNotice>
@@ -24752,6 +24761,7 @@ pub fn ai6::directorates::registry::referrals::Opening::new(impl core::convert::
 #[non_exhaustive] pub struct ai6::Operation
 pub ai6::Operation::budget: ai6::directorates::medical::usage::Budget
 pub ai6::Operation::clearance: alloc::string::String
+pub ai6::Operation::clone_missing: bool
 pub ai6::Operation::config: core::option::Option<std::path::PathBuf>
 pub ai6::Operation::cover: alloc::string::String
 pub ai6::Operation::cover_identity: core::option::Option<ai6::directorates::m::roster::CoverIdentity>
@@ -26911,6 +26921,7 @@ pub ai6::StationFacts::capacity: usize
 pub ai6::StationFacts::charge_gap: core::option::Option<alloc::string::String>
 pub ai6::StationFacts::checkouts: alloc::vec::Vec<alloc::string::String>
 pub ai6::StationFacts::declined: alloc::vec::Vec<alloc::string::String>
+pub ai6::StationFacts::fetching_checkouts: alloc::vec::Vec<alloc::string::String>
 pub ai6::StationFacts::handlers: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ai6::StationFacts::healthy: bool
 pub ai6::StationFacts::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
