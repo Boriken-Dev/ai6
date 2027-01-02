@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use guatiao::{List, Map, TryAsRef, Value};
 use sha2::{Digest, Sha256};
 
-use crate::bounds::Limit;
+use crate::bounds::{Limit, Seconds};
 use crate::directorates::m::access::{AccessPolicy, OperationAccess, compile};
 use crate::directorates::m::compartments::Compartments;
 use crate::directorates::m::cover::{Covers, cover_from};
@@ -896,6 +896,11 @@ pub struct StationOps {
     #[schema(title = "Clone missing checkouts")]
     #[map(default = StationOps::default().clone_missing)]
     pub clone_missing: bool,
+    /// Seconds the clone of one missing checkout may take. One that takes longer is stopped, its
+    /// unfinished folder removed, and it is tried again later.
+    #[schema(title = "Longest clone")]
+    #[map(default = StationOps::default().clone_timeout)]
+    pub clone_timeout: Seconds,
 }
 
 impl Default for StationOps {
@@ -904,6 +909,7 @@ impl Default for StationOps {
             base: None,
             paths: BTreeMap::new(),
             clone_missing: true,
+            clone_timeout: Seconds::new(600),
         }
     }
 }

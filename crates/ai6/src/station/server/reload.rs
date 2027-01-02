@@ -561,6 +561,7 @@ impl DaemonState {
             state.station.assistant_tools_url = applied.station.assistant_tools_url.clone();
             state.station.limits = applied.station.limits.clone();
             state.station.clone_missing_checkouts = applied.station.clone_missing_checkouts;
+            state.station.checkout_clone_timeout = applied.station.checkout_clone_timeout;
             state.station.hygiene = applied.station.hygiene.clone();
             state.watchdog = applied.watchdog.clone();
             state.max_concurrent_missions = applied.capacity;

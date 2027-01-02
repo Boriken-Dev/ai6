@@ -23,9 +23,6 @@ use crate::directorates::m::roster::Operation;
 use crate::station::source_reads::operation_address;
 use crate::station::sources::build_source;
 
-/// Longest one background `git clone` may run before it is stopped and retried.
-const CLONE_TIMEOUT: Duration = Duration::from_secs(600);
-
 /// Maximum bytes read from `git clone`'s standard output or error pipes.
 const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 
@@ -153,7 +150,12 @@ fn run_job(state: &DaemonState, job: CloneJob) {
     if !state.stopping.load(Ordering::Acquire) {
         publish_station_check_in(&state.current());
     }
-    let result = clone_into_place(&job.address, &job.path, &state.stopping, CLONE_TIMEOUT);
+    let result = clone_into_place(
+        &job.address,
+        &job.path,
+        &state.stopping,
+        state.station.checkout_clone_timeout,
+    );
     match result {
         Ok(CloneOutcome::Cloned) => {
             tracing::info!(
@@ -1150,6 +1152,33 @@ mod tests {
         let roster = Roster::read_dir(root.path()).unwrap();
         assert!(roster.operation("A").unwrap().clone_missing);
         assert!(!roster.operation("B").unwrap().clone_missing);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checkout_clone_over_its_time_is_stopped_and_leaves_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let bare = bare_repo(root.path(), "origin");
+        let parent = root.path().join("slow");
+        let checkout = parent.join("g");
+        let state = station_for(
+            root.path(),
+            &format!("[operation.G]\npath = {:?}\n", checkout.to_string_lossy()),
+            Some("[ops]\nclone_timeout = 0\n"),
+        );
+        crate::station::source_reads::on_disk::stands_at(&checkout, &bare);
+        tend(&state);
+        wait_until_idle(&state).await;
+        let events = degradations(&state);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert!(
+            format!("{events:?}").contains("took longer than 0s"),
+            "{events:?}"
+        );
+        let left: Vec<_> = fs::read_dir(&parent)
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert!(left.is_empty(), "nothing is left behind: {left:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

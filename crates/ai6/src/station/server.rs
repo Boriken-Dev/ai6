@@ -450,6 +450,7 @@ fn apply_runtime_parts(
         .build();
     parts.station.limits = Arc::new(runtime.limits());
     parts.station.clone_missing_checkouts = runtime.ops.clone_missing;
+    parts.station.checkout_clone_timeout = runtime.ops.clone_timeout.0;
     if let Some(caches) = &runtime.safe_house_caches {
         parts.station.hygiene = std::mem::take(&mut parts.station.hygiene)
             .into_builder()

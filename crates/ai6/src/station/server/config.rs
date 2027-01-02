@@ -113,6 +113,8 @@ pub struct StationConfig {
     pub(super) limits: Arc<StationLimits>,
     /// Whether this Station clones missing Operation checkouts in the background (`[ops] clone_missing`).
     pub(super) clone_missing_checkouts: bool,
+    /// How long one such clone may take (`[ops] clone_timeout`).
+    pub(super) checkout_clone_timeout: Duration,
     /// What a Run's secret tools are set to: the crate's defaults unless a test says otherwise.
     #[cfg(feature = "cables-mcp")]
     pub(super) secret_settings: Arc<coqui_acp_secrets::Settings>,
@@ -412,6 +414,9 @@ impl Default for StationConfig {
             runner_pins: None,
             limits: Arc::default(),
             clone_missing_checkouts: true,
+            checkout_clone_timeout: crate::directorates::m::config::StationOps::default()
+                .clone_timeout
+                .0,
             #[cfg(feature = "cables-mcp")]
             secret_settings: Arc::default(),
         }

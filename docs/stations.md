@@ -85,7 +85,7 @@ password masked), and stopping the Station stops any running clone and removes i
 folder. Two Stations sharing a folder (such as a network mount) do not clone over each other: the
 rename that finds the target already there drops its own copy. Set `[ops] clone_missing = false`
 on the `station` record (or `clone_missing = false` on the Operation) to keep checkouts by hand;
-both apply live.
+both apply live. A clone may take `[ops] clone_timeout` seconds, 600 unless set.
 
 ## Placement
 
