@@ -39,7 +39,7 @@ the app or, over `https`, to one of the document's trackers.
 
 ## Routes
 
-Each answers the JSON above, or the Markdown alone to `Accept: text/markdown` (named before JSON or
+Each answers the JSON above ([or another format](clients.md#formats-of-the-user-api)), or the Markdown alone to `Accept: text/markdown` (named before JSON or
 a wildcard), with `Vary: Accept`.
 
 | Route | Needs | Frontmatter `kind` and keys |

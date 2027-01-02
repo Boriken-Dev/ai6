@@ -25,6 +25,23 @@ anchors apply in every mode, and so does the proxy of the environment (`HTTPS_PR
 `ALL_PROXY`, `NO_PROXY`): through an `http://` proxy's tunnel the TLS session, certificate
 included, is end to end with Universal Exports.
 
+## Formats of the user API
+
+The routes for access and accounts, pools, loadouts, Agents' clearances and holds, held briefs, a Mission's issues, a
+Report's clearance and the documents answer in the format `Accept` asks for and read a body in the one `Content-Type` names:
+
+| Format | Media type |
+| --- | --- |
+| JSON, the default | `application/json` |
+| Guatiao's wire format, AI6's own clients' | `application/vnd.ai6.guatiao` |
+| YAML | `application/yaml` |
+| TOML | `application/toml` |
+| Markdown, documents only | `text/markdown` |
+
+Quality values are honoured and the answer says `Vary: Accept`. JSON is also the answer where `Accept` names nothing the
+route can give, and where the format cannot say the value: TOML has no list at the top and no null. A body of another
+type is refused with 415. The other routes speak JSON.
+
 ## Outer Office: `[unex]` and `[oo]`
 
 Outer Office on the desktop reads the same `ai6.cfg`, found the same way, and takes `[unex] url`,
