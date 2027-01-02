@@ -2,7 +2,8 @@
 //! JSON, YAML or TOML for outside callers, and Markdown for document routes.
 //!
 //! Every encoding and decoding goes through `guatiao::value::wire` and `guatiao_serde::text`.
-//! With no `Accept` header (or a wildcard), JSON is answered so existing clients keep working.
+//! JSON is answered with no `Accept` header or a wildcard, and when `Accept` names nothing the route can
+//! give (RFC 9110, 12.5.1): a write has already happened by then, and a refusal would hide it.
 
 use ai6::wire::link::GUATIAO_MEDIA_TYPE;
 use axum::body::Bytes;
@@ -194,12 +195,9 @@ fn parse_accept(headers: &HeaderMap) -> Result<Option<Vec<Range<'_>>>, ()> {
     Ok(Some(ranges))
 }
 
-/// Offered formats ranked by `Accept` preference; empty when nothing is acceptable.
+/// Offered formats ranked by `Accept` preference, JSON last when it was not asked for.
 fn negotiate(headers: &HeaderMap, offered: &[Format]) -> Vec<Format> {
-    let Ok(parsed) = parse_accept(headers) else {
-        return Vec::new();
-    };
-    let Some(ranges) = parsed else {
+    let Ok(Some(ranges)) = parse_accept(headers) else {
         return vec![Format::Json];
     };
     let mut ranked: Vec<(u16, u8, usize, usize, Format)> = Vec::new();
@@ -238,20 +236,15 @@ fn negotiate(headers: &HeaderMap, offered: &[Format]) -> Vec<Format> {
             .then_with(|| a.2.cmp(&b.2))
             .then_with(|| a.3.cmp(&b.3))
     });
-    ranked.into_iter().map(|(_, _, _, _, f)| f).collect()
+    let mut formats: Vec<Format> = ranked.into_iter().map(|(_, _, _, _, f)| f).collect();
+    if !formats.contains(&Format::Json) {
+        formats.push(Format::Json);
+    }
+    formats
 }
 
 fn vary_accept() -> (axum::http::header::HeaderName, HeaderValue) {
     (VARY, HeaderValue::from_static("accept"))
-}
-
-fn not_acceptable() -> Response {
-    (
-        StatusCode::NOT_ACCEPTABLE,
-        [vary_accept()],
-        "requested media type is not acceptable",
-    )
-        .into_response()
 }
 
 fn internal_error() -> Response {
@@ -274,7 +267,7 @@ fn encode_response(status: StatusCode, format: Format, value: &Value) -> Result<
             .into_bytes(),
         Format::Toml => match guatiao_serde::text::toml::to_string(value, Presentation::new()) {
             Ok(text) => text.into_bytes(),
-            // TOML has no top-level lists or nulls; signal caller to try another format or 406.
+            // TOML has no top-level list and no null: the caller tries the next format.
             Err(guatiao_serde::Error::Unsupported { .. } | guatiao_serde::Error::Format { .. }) => {
                 return Err(true);
             }
@@ -303,9 +296,6 @@ pub(crate) fn answer_status<T: ToValue + Schema>(
     value: &T,
 ) -> Response {
     let formats = negotiate(accept, &Format::DATA);
-    if formats.is_empty() {
-        return not_acceptable();
-    }
     let Ok(val) = value.to_value() else {
         return internal_error();
     };
@@ -316,7 +306,7 @@ pub(crate) fn answer_status<T: ToValue + Schema>(
             Err(false) => return internal_error(),
         }
     }
-    not_acceptable()
+    internal_error()
 }
 
 /// Whether `accept` prefers `text/markdown` over the data formats.
@@ -333,20 +323,6 @@ pub(crate) fn answer_document<T: ToValue + Schema>(
     markdown: &str,
 ) -> Response {
     let formats = negotiate(accept, &Format::DOCUMENT);
-    if formats.is_empty() {
-        return not_acceptable();
-    }
-    if formats[0] == Format::Markdown {
-        return (
-            StatusCode::OK,
-            [
-                (CONTENT_TYPE, Format::Markdown.content_type()),
-                vary_accept(),
-            ],
-            markdown.to_owned(),
-        )
-            .into_response();
-    }
     let Ok(val) = value.to_value() else {
         return internal_error();
     };
@@ -368,7 +344,7 @@ pub(crate) fn answer_document<T: ToValue + Schema>(
             Err(false) => return internal_error(),
         }
     }
-    not_acceptable()
+    internal_error()
 }
 
 /// Why a negotiated request body was refused.
@@ -537,18 +513,22 @@ mod tests {
         );
         assert_eq!(
             negotiate(&headers_with(Some(GUATIAO_MEDIA_TYPE)), &Format::DATA),
-            [Format::Guatiao]
+            [Format::Guatiao, Format::Json]
         );
         assert_eq!(
             negotiate(&headers_with(Some(YAML_MEDIA_TYPE)), &Format::DATA),
-            [Format::Yaml]
+            [Format::Yaml, Format::Json]
         );
         assert_eq!(
             negotiate(&headers_with(Some(TOML_MEDIA_TYPE)), &Format::DATA),
-            [Format::Toml]
+            [Format::Toml, Format::Json]
         );
-        assert!(negotiate(&headers_with(Some("application/xml")), &Format::DATA).is_empty());
-        assert!(negotiate(&headers_with(Some("application/json;q=0")), &Format::DATA).is_empty());
+        for other in ["application/xml", "application/json;q=0"] {
+            assert_eq!(
+                negotiate(&headers_with(Some(other)), &Format::DATA),
+                [Format::Json]
+            );
+        }
     }
 
     #[test]
@@ -558,7 +538,7 @@ mod tests {
                 &headers_with(Some("application/yaml;q=0.5, application/toml;q=0.9")),
                 &Format::DATA
             ),
-            [Format::Toml, Format::Yaml]
+            [Format::Toml, Format::Yaml, Format::Json]
         );
         assert_eq!(
             negotiate(
@@ -655,16 +635,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn toml_falls_back_or_refuses_when_value_is_not_a_table() {
+    async fn what_the_asked_format_cannot_say_is_answered_in_the_next_one() {
         let list = vec!["a".to_owned(), "b".to_owned()];
-        let refused = answer(&headers_with(Some(TOML_MEDIA_TYPE)), &list);
-        assert_eq!(refused.status(), StatusCode::NOT_ACCEPTABLE);
-
-        let fallback = answer(
-            &headers_with(Some("application/toml, application/json;q=0.5")),
-            &list,
-        );
-        assert_eq!(fallback.status(), StatusCode::OK);
-        assert_eq!(fallback.headers()[CONTENT_TYPE], JSON_MEDIA_TYPE);
+        for (accept, given) in [
+            (TOML_MEDIA_TYPE, JSON_MEDIA_TYPE),
+            ("application/toml, application/yaml;q=0.5", YAML_MEDIA_TYPE),
+        ] {
+            let answered = answer(&headers_with(Some(accept)), &list);
+            assert_eq!(answered.status(), StatusCode::OK);
+            assert_eq!(answered.headers()[CONTENT_TYPE], given);
+        }
     }
 }

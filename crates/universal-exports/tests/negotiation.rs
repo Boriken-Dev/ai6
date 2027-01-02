@@ -113,11 +113,14 @@ async fn serve() -> Rig {
         .check_in(
             "hq",
             serde_json::from_value(json!({
-                "operation_policies": {"G": {"operation": "G", "agents": [{"id": "007"}]}}
+                "operation_policies": {"G": {"operation": "G", "agents": [{"id": "007"}]}},
+                "agent_clearances": {"G": {"007": {"clearance": "field", "configured": "field"}}}
             }))
             .unwrap(),
         )
         .unwrap();
+    // The gateway reads the roster's Agents from Headquarters' check-in.
+    assert!(registry.elect("hq", Duration::from_secs(600)).unwrap());
     let brief: Brief = serde_json::from_value(json!({
         "title": "Negotiation work",
         "body": "Check every format.",
@@ -473,15 +476,16 @@ async fn defaults_and_refusals_follow_http_negotiation() {
         );
     }
 
-    // Unsupported Accept answers 406 Not Acceptable.
-    let refused = client
+    // An Accept the route cannot give is answered in JSON.
+    let other = client
         .get(format!("{}{path}", rig.base))
         .bearer_auth(&rig.token)
         .header("accept", "application/xml")
         .send()
         .await
         .unwrap();
-    assert_eq!(refused.status(), StatusCode::NOT_ACCEPTABLE);
+    assert_eq!(other.status(), StatusCode::OK);
+    assert_eq!(other.headers()["content-type"], "application/json");
 
     // Unsupported Content-Type answers 415 Unsupported Media Type.
     let unsupported = client
@@ -494,7 +498,7 @@ async fn defaults_and_refusals_follow_http_negotiation() {
         .unwrap();
     assert_eq!(unsupported.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
 
-    // TOML cannot represent a top-level list: 406 Not Acceptable.
+    // TOML cannot represent a top-level list: JSON.
     let list_toml = client
         .get(format!(
             "{}/v1/user/operations/G/held-briefs/summary",
@@ -505,5 +509,6 @@ async fn defaults_and_refusals_follow_http_negotiation() {
         .send()
         .await
         .unwrap();
-    assert_eq!(list_toml.status(), StatusCode::NOT_ACCEPTABLE);
+    assert_eq!(list_toml.status(), StatusCode::OK);
+    assert_eq!(list_toml.headers()["content-type"], "application/json");
 }
