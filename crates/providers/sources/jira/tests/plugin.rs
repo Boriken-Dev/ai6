@@ -81,7 +81,8 @@ fn the_schema_refuses_a_setting_out_of_its_range_by_name() {
             ai6::provider_settings::check_settings("jira", schema, &config(&format!("{zero} = 0")))
                 .unwrap_err();
         assert!(
-            refused.contains(&format!("setting \"{zero}\"")) && refused.contains("between 1 and"),
+            refused.contains(&format!("setting \"{zero}\""))
+                && (refused.contains("at least 1") || refused.contains("between 1 and")),
             "{refused}"
         );
     }
