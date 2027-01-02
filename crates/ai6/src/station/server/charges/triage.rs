@@ -469,6 +469,7 @@ mod tests {
             triage: crate::directorates::registry::charges::ChargeTriage::default(),
             ran_on: None,
             notices_unchanged: None,
+            spent: Vec::new(),
         }
     }
 

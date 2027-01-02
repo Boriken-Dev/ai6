@@ -9915,6 +9915,11 @@ pub ai6::directorates::registry::charges::ChargeControl::taken_by: core::option:
 pub ai6::directorates::registry::charges::ChargeControl::turn_at: core::option::Option<f64>
 impl ai6::directorates::registry::charges::ChargeControl
 pub fn ai6::directorates::registry::charges::ChargeControl::is_taken(&self) -> bool
+#[non_exhaustive] pub struct ai6::directorates::registry::charges::ChargeDay
+pub ai6::directorates::registry::charges::ChargeDay::day: alloc::string::String
+pub ai6::directorates::registry::charges::ChargeDay::spent: ai6::directorates::medical::usage::UsageTotals
+impl ai6::directorates::registry::charges::ChargeDay
+pub fn ai6::directorates::registry::charges::ChargeDay::new(impl core::convert::Into<alloc::string::String>, ai6::directorates::medical::usage::UsageTotals) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::charges::ChargeFailing
 pub ai6::directorates::registry::charges::ChargeFailing::reason: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeFailing::retry_after: f64
@@ -9931,6 +9936,7 @@ pub ai6::directorates::registry::charges::ChargeLimits::message_bytes: ai6_api::
 pub ai6::directorates::registry::charges::ChargeLimits::record_bytes: ai6_api::limit::Limit
 pub ai6::directorates::registry::charges::ChargeLimits::records: ai6_api::limit::Limit
 pub ai6::directorates::registry::charges::ChargeLimits::seen: ai6_api::limit::Limit
+pub ai6::directorates::registry::charges::ChargeLimits::spent_days: ai6_api::limit::Limit
 impl core::default::Default for ai6::directorates::registry::charges::ChargeLimits
 pub fn ai6::directorates::registry::charges::ChargeLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::charges::ChargeLogEntry
@@ -9963,6 +9969,7 @@ pub ai6::directorates::registry::charges::ChargeRecord::ran_on: core::option::Op
 pub ai6::directorates::registry::charges::ChargeRecord::running_since: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeRecord::scope: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeRecord::seen: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::registry::charges::ChargeRecord::spent: alloc::vec::Vec<ai6::directorates::registry::charges::ChargeDay>
 pub ai6::directorates::registry::charges::ChargeRecord::station: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeRecord::taken: alloc::vec::Vec<ai6::directorates::registry::charges::ChargeControl>
 pub ai6::directorates::registry::charges::ChargeRecord::triage: ai6::directorates::registry::charges::ChargeTriage
@@ -9989,6 +9996,7 @@ pub ai6::directorates::registry::charges::ChargeUpdate::ran_on: core::option::Op
 pub ai6::directorates::registry::charges::ChargeUpdate::run: core::option::Option<core::option::Option<(alloc::string::String, alloc::string::String)>>
 pub ai6::directorates::registry::charges::ChargeUpdate::running_since: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeUpdate::seen: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::directorates::registry::charges::ChargeUpdate::spent: ai6::directorates::medical::usage::UsageTotals
 pub ai6::directorates::registry::charges::ChargeUpdate::started_controls: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::charges::ChargeUpdate::taken_controls: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::charges::ChargeUpdate::triage_context_tokens: core::option::Option<u64>
@@ -10030,6 +10038,7 @@ pub fn ai6::directorates::registry::charges::ChargeLimitsSetters::message_bytes(
 pub fn ai6::directorates::registry::charges::ChargeLimitsSetters::record_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeLimitsSetters::records(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeLimitsSetters::seen(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::directorates::registry::charges::ChargeLimitsSetters::spent_days(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub trait ai6::directorates::registry::charges::ChargeStore
 pub fn ai6::directorates::registry::charges::ChargeStore::acknowledge_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::charges::ChargeStore::charge(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::charges::ChargeRecord>>

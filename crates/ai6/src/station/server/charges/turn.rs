@@ -21,7 +21,7 @@ use crate::directorates::m::charges::{Charge, ChargeScope};
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::m::limits::{DEFAULT_LIMIT_FALLBACK_SECS, lifts_at};
 use crate::directorates::m::roster::RouteRef;
-use crate::directorates::medical::usage::{UsageTracker, spend_of};
+use crate::directorates::medical::usage::{UsageTotals, UsageTracker, spend_of};
 use crate::directorates::q::terminal::TerminalBridge;
 use crate::directorates::registry::charges::{ChargeLogEntry, ChargeRecord};
 use crate::directorates::registry::runs::RanOn;
@@ -131,6 +131,25 @@ impl Harnessed {
             moved: None,
             usage: std::sync::Mutex::new(UsageTracker::default()),
         }
+    }
+
+    /// Counts `spend`, which the harness of `seat` reported, on the account it holds and for the
+    /// charge's own record, and returns what it adds to what was reported before.
+    fn count(
+        &self,
+        state: &DaemonState,
+        live: &Live,
+        seat: Seat,
+        spend: &coqui_acp_api::Spend,
+    ) -> UsageTotals {
+        let Ok(added) = self.usage.lock().map(|mut tracker| tracker.observe(spend)) else {
+            return UsageTotals::default();
+        };
+        accounts::record_usage(state, &seat.key(live), added.tokens());
+        if let Ok(mut spent) = live.spent.lock() {
+            spent.add(&added);
+        }
+        added
     }
 }
 
@@ -968,16 +987,14 @@ struct Read {
 /// Takes what a kept harness still had to say of the turn before, so that none of it is read as the
 /// next turn's: a harness may report one end twice (Codex says a limit as an error and again as the
 /// turn's own end). `false` when what is left says the harness itself is gone.
-fn settled(harness: &Harnessed) -> bool {
+fn settled(state: &DaemonState, live: &Live, seat: Seat, harness: &Harnessed) -> bool {
     loop {
         match harness.run.next_event(0) {
             Ok(None) => return true,
             Ok(Some(event)) if event.kind == FAILED_EVENT => return false,
             Ok(Some(event)) => {
-                if let Some(spend) = spend_of(&event)
-                    && let Ok(mut tracker) = harness.usage.lock()
-                {
-                    tracker.observe(spend);
+                if let Some(spend) = spend_of(&event) {
+                    harness.count(state, live, seat, spend);
                 }
             }
             Err(_) => return false,
@@ -1058,12 +1075,9 @@ fn read_turn(
                 if seat == Seat::Charge {
                     live.room.publish_event(&event);
                 }
-                if let Some(spend) = spend_of(&event)
-                    && let Ok(mut tracker) = harness.usage.lock()
-                {
-                    read.context = read
-                        .context
-                        .saturating_add(compaction::context_of(&tracker.observe(spend)));
+                if let Some(spend) = spend_of(&event) {
+                    let added = harness.count(state, live, seat, spend);
+                    read.context = read.context.saturating_add(compaction::context_of(&added));
                 }
                 event
             }
@@ -1394,7 +1408,10 @@ fn take_unmasked(
             Err(why) => return Outcome::refused(why),
         }
     }
-    if harness.as_ref().is_some_and(|kept| !settled(kept)) {
+    if harness
+        .as_ref()
+        .is_some_and(|kept| !settled(state, live, seat, kept))
+    {
         close_harness(harness.take());
     }
     // The profile in force is read at every turn: a harness opened under another one is closed and
@@ -1444,7 +1461,15 @@ fn take_unmasked(
             let mut skipped = Vec::new();
             let mut done = false;
             if let Some(kept) = harness.as_ref() {
-                match shorten_in(state, live, kept, mode, (Some(size), Some(limit)), false) {
+                match shorten_in(
+                    state,
+                    live,
+                    seat,
+                    kept,
+                    mode,
+                    (Some(size), Some(limit)),
+                    false,
+                ) {
                     Ok(change) => {
                         log.push(ChargeLogEntry::new(change.step.word(), change.says(), now));
                         if change.step == compaction::Step::Cleared {
@@ -1562,7 +1587,7 @@ fn take_unmasked(
         let carried = !compacted && !matches!(opened, Some(Opened::Started | Opened::Fresh(_)));
         let mut skipped = Vec::new();
         if carried && let Some(kept) = harness.as_ref() {
-            match shorten_in(state, live, kept, mode, (None, limit), true) {
+            match shorten_in(state, live, seat, kept, mode, (None, limit), true) {
                 Ok(change) => {
                     let text = if change.step == compaction::Step::Cleared {
                         after_clear(record, prompt)
@@ -1716,6 +1741,7 @@ fn reuse_line(scope: &ChargeScope, agent: &str, ran_on: Option<&RanOn>) -> Strin
 fn shorten_in(
     state: &DaemonState,
     live: &Live,
+    seat: Seat,
     harness: &Harnessed,
     mode: CompactionMode,
     size: (Option<u64>, Option<u64>),
@@ -1735,10 +1761,8 @@ fn shorten_in(
         |event| {
             live.room.publish_event(event);
             // What the command itself spent is not the next turn's context.
-            if let Some(spend) = spend_of(event)
-                && let Ok(mut tracker) = harness.usage.lock()
-            {
-                tracker.observe(spend);
+            if let Some(spend) = spend_of(event) {
+                harness.count(state, live, seat, spend);
             }
         },
         || state.stopping.load(std::sync::atomic::Ordering::Acquire),

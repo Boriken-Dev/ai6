@@ -62,6 +62,41 @@ fn routed(root: &Path, tag: &str, models: &[&str]) -> DaemonState {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_charges_turn_took_counts_on_its_account_and_on_the_charge() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "took";
+    let state = routed(root.path(), tag, &["name-one"]);
+    let mut spend = coqui_acp_api::Spend::new("run");
+    (spend.input, spend.output, spend.cache_read) = (700, 30, 9_000);
+    let mut ending = AgentEvent::new("completed", None);
+    let mut report = coqui_acp_api::UsageReport::new();
+    report.spend = Some(spend);
+    ending.report = Some(report);
+    ENDINGS.lock().unwrap().insert(key(tag), ending);
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "one");
+    tend_until(&state, "the turn", || turns(&state, tag) == 1).await;
+    ENDINGS.lock().unwrap().remove(&key(tag));
+    let kept = record(&state, tag).spent;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let spent = kept[0].spent;
+    assert_eq!(
+        (spent.input, spent.output, spent.cache_read),
+        (700, 30, 9_000)
+    );
+    let ran_on = account_of(&state, tag, "name-one");
+    let account = state
+        .intake
+        .accounts()
+        .unwrap()
+        .into_iter()
+        .find(|found| found.account == ran_on)
+        .unwrap();
+    assert_eq!(account.daily_tokens.values().sum::<u64>(), 730);
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_charge_with_every_route_out_waits_for_the_earliest_end_and_says_which_account() {
     let root = tempfile::tempdir().unwrap();
     let tag = "w1";

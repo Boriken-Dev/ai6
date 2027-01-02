@@ -19,10 +19,12 @@ use super::moves::{Family, GiveBack};
 use super::rows::{bounded, end, exact, seconds, unread};
 use super::runs::{RanOnRow, listed};
 use super::{SqlRegistry, to_json};
+use crate::directorates::medical::usage::UsageTotals;
 use crate::directorates::registry::charges::{
-    ChargeApproval, ChargeControl, ChargeError, ChargeFailing, ChargeLimits, ChargeLogEntry,
-    ChargeRecord, ChargeStore, ChargeTriage, ChargeUpdate, ChargeWake, NoticesUnchanged,
-    acknowledge, add_control, add_message, apply, claim, restart_now, validate_scope, wake_now,
+    ChargeApproval, ChargeControl, ChargeDay, ChargeError, ChargeFailing, ChargeLimits,
+    ChargeLogEntry, ChargeRecord, ChargeStore, ChargeTriage, ChargeUpdate, ChargeWake,
+    NoticesUnchanged, acknowledge, add_control, add_message, apply, claim, restart_now,
+    validate_scope, wake_now,
 };
 use crate::directorates::registry::control_note::{ControlNote, ResourceNote};
 use crate::directorates::registry::store::invalid_data;
@@ -60,6 +62,8 @@ pub(super) struct ChargeRow {
     approvals: Vec<ChargeApproval>,
     ran_on: Option<RanOnRow>,
     notices_unchanged: Option<NoticesRow>,
+    #[map(default)]
+    spent: Vec<SpentRow>,
 }
 
 /// A [`ChargeFailing`].
@@ -85,6 +89,17 @@ struct TriageRow {
 struct NoticesRow {
     digest: String,
     turns: u32,
+}
+
+/// A [`ChargeDay`].
+#[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+struct SpentRow {
+    day: String,
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+    cost_micro_usd: u64,
 }
 
 pub(super) static TABLE: LazyLock<Table<ChargeRow>> = LazyLock::new(|| {
@@ -202,6 +217,18 @@ impl ChargeRow {
                 digest: notices.digest,
                 turns: notices.turns,
             }),
+            spent: record
+                .spent
+                .into_iter()
+                .map(|ChargeDay { day, spent }| SpentRow {
+                    day,
+                    input: spent.input,
+                    output: spent.output,
+                    cache_read: spent.cache_read,
+                    cache_write: spent.cache_write,
+                    cost_micro_usd: spent.cost_micro_usd,
+                })
+                .collect(),
         })
     }
 }
@@ -245,6 +272,20 @@ impl From<ChargeRow> for ChargeRecord {
             notices_unchanged: row
                 .notices_unchanged
                 .map(|notices| NoticesUnchanged::new(notices.digest, notices.turns)),
+            spent: row
+                .spent
+                .into_iter()
+                .map(|row| {
+                    let spent = UsageTotals {
+                        input: row.input,
+                        output: row.output,
+                        cache_read: row.cache_read,
+                        cache_write: row.cache_write,
+                        cost_micro_usd: row.cost_micro_usd,
+                    };
+                    ChargeDay::new(row.day, spent)
+                })
+                .collect(),
         }
     }
 }

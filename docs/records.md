@@ -410,6 +410,7 @@ it.
 | `seen` | 1,024 | **Events remembered per charge.** Events a charge remembers being told of, so it is not told twice; past it the oldest go. |
 | `controls` | 32 | **Controls waiting per charge.** Controls waiting for a charge's Station; past it a control is refused. |
 | `message_bytes` | 16 KiB | **Longest message to a charge.** Bytes of one message a person sends a charge, kept until its turn; past it the message is refused. |
+| `spent_days` | 31 | **Days of a charge's spending.** Days, in UTC, a charge's record keeps what its turns took; past it the oldest go. |
 <!-- schema:record.registry.limits.charges:end -->
 
 `[registry.limits.principals]`: the people seen signing in.

@@ -69,6 +69,7 @@ use crate::directorates::m::charges::{
 use crate::directorates::m::placement::unmet_labels;
 use crate::directorates::m::roster::{Operation, Roster};
 use crate::directorates::medical::exposure::ExposureGate;
+use crate::directorates::medical::usage::UsageTotals;
 use crate::directorates::registry::approvals::Decision;
 use crate::directorates::registry::assessments::DECISION_KIND;
 use crate::directorates::registry::cables::CablePrincipal;
@@ -374,6 +375,8 @@ pub(super) struct Live {
     retry_at: Mutex<f64>,
     /// Turns in a row that failed or took no harness, as the record has them.
     failed_turns: AtomicU32,
+    /// What its turns took that its record does not say yet.
+    spent: Mutex<UsageTotals>,
     /// Whether the failed turns in a row ended with none of the charge's tools answering a call:
     /// a turn that ends well without one does not end the run.
     tools_unanswered: AtomicBool,
@@ -1138,6 +1141,7 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
                     .map_or(0.0, |failing| failing.retry_after),
             ),
             failed_turns: AtomicU32::new(record.failed_turns),
+            spent: Mutex::default(),
             tools_unanswered: AtomicBool::new(
                 record
                     .failing
@@ -2434,6 +2438,10 @@ async fn write(
         update = update.next_wake(due);
         *written = Some(due);
     }
+    if let Ok(mut spent) = live.spent.lock() {
+        update.spent = std::mem::take(&mut *spent);
+    }
+    let unwritten = update.spent;
     let (intake, station, scope, fence, ttl) = (
         state.intake.clone(),
         state.station_id.clone(),
@@ -2453,6 +2461,9 @@ async fn write(
         }
         Ok(Err(error)) => {
             tracing::error!("charge {}: its record was not written: {error}", live.scope);
+            if let Ok(mut spent) = live.spent.lock() {
+                spent.add(&unwritten);
+            }
             None
         }
         Err(_) => None,

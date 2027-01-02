@@ -47,7 +47,9 @@ fn charges() -> [ChargeRecord; 2] {
             "expires_at": 1_766_003_600.123_456_7, "answered": true, "reported": true}],
         "ran_on": {"revision": "4", "route": {"handler": "claude", "model": "opus",
             "pool": "team"}},
-        "notices_unchanged": {"digest": "d", "turns": 4}
+        "notices_unchanged": {"digest": "d", "turns": 4},
+        "spent": [{"day": "2025-12-17", "spent": {"input": 7, "output": 6, "cache_read": 5,
+            "cache_write": 4, "cost_micro_usd": 3}}]
     });
     let bare = serde_json::json!({
         "scope": "m", "agent": "M", "station": "s-2", "fence": 1, "lease_expires": 2.5,

@@ -51,6 +51,7 @@ class ChargeSummary {
     this.station,
     this.lastWake,
     this.contextTokens,
+    this.lastSpent,
     this.lastTurn,
     this.lastMessage,
     this.lastMessageAt,
@@ -78,6 +79,7 @@ class ChargeSummary {
       leaseExpires: (json['lease_expires'] as num?)?.toDouble(),
       lastWake: (json['last_wake'] as num?)?.toDouble(),
       contextTokens: (json['context_tokens'] as num?)?.toInt(),
+      lastSpent: _lastSpent(json['spent']),
       lastTurn: json['last_turn'] as String?,
       lastMessage: last?['text'] as String?,
       lastMessageAt: (last?['at'] as num?)?.toDouble(),
@@ -103,6 +105,19 @@ class ChargeSummary {
         for (final line in json['logbook'] as List<dynamic>? ?? const [])
           ChargeLogLine.fromJson(line as Map<String, dynamic>),
       ],
+    );
+  }
+
+  static ({String day, int tokens})? _lastSpent(Object? days) {
+    final last = (days as List<dynamic>?)?.lastOrNull as Map<String, dynamic>?;
+    if (last == null) return null;
+    final spent = last['spent'] as Map<String, dynamic>;
+    return (
+      day: last['day'] as String,
+      tokens: [
+        for (final part in const ['input', 'output', 'cache_write'])
+          (spent[part] as num?)?.toInt() ?? 0,
+      ].fold(0, (sum, part) => sum + part),
     );
   }
 
@@ -140,6 +155,9 @@ class ChargeSummary {
   /// Tokens its conversation held at its last turn, an upper bound; the Station starts a fresh
   /// Run with the logbook once this reaches its compaction setting.
   final int? contextTokens;
+
+  /// The last day its turns took any tokens, and how many: input, output and cache writes.
+  final ({String day, int tokens})? lastSpent;
 
   /// What its last turn recorded: what woke it, and the start of what it said.
   final String? lastTurn;

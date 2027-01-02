@@ -12,7 +12,9 @@ use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed, un
 use ai6::directorates::m::charges::{
     ChargeDefinition, ChargeScope, EVERY_STATION_SCOPE, coverage_gaps,
 };
-use ai6::directorates::registry::charges::{ChargeLogEntry, ChargeRecord, TURN_WINDOW_SECS};
+use ai6::directorates::registry::charges::{
+    ChargeDay, ChargeLogEntry, ChargeRecord, TURN_WINDOW_SECS,
+};
 use ai6::directorates::registry::ledgers::{ConversationPage, charge_ledger};
 use ai6::directorates::registry::runs::RanOn;
 use ai6::wire::charges::{
@@ -76,6 +78,9 @@ pub(crate) struct ChargeView {
     /// Run with its logbook once this reaches the compaction setting.
     #[serde(skip_serializing_if = "Option::is_none")]
     context_tokens: Option<u64>,
+    /// What its turns took, a UTC day each, oldest first; the Station keeps the last days.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    spent: Vec<ChargeDay>,
     /// What the last turn recorded: what woke it and the start of what it said.
     #[serde(skip_serializing_if = "Option::is_none")]
     last_turn: Option<String>,
@@ -651,6 +656,10 @@ async fn view(
         last_wake: record.as_ref().and_then(|record| record.last_wake),
         next_wake: record.as_ref().and_then(|record| record.next_wake),
         context_tokens: record.as_ref().and_then(|record| record.context_tokens),
+        spent: record
+            .as_ref()
+            .map(|record| record.spent.clone())
+            .unwrap_or_default(),
         last_ended: record
             .as_ref()
             .and_then(last_turn)
@@ -1187,6 +1196,8 @@ mod tests {
             update.last_wake = Some(1_000.0);
             update.next_wake = Some(Some(4_600.0));
             update.context_tokens = Some(123_456);
+            update.spent.input = 700;
+            update.spent.cache_read = 9_000;
             update.turn_at = Some(1_000.0);
             update.ran_on = Some(ai6::directorates::registry::runs::RanOn::new(
                 Some("12".to_owned()),
@@ -1222,6 +1233,8 @@ mod tests {
         assert_eq!(charge["last_wake"], 1_000.0);
         assert_eq!(charge["next_wake"], 4_600.0);
         assert_eq!(charge["context_tokens"], 123_456);
+        assert_eq!(charge["spent"][0]["spent"]["input"], 700);
+        assert_eq!(charge["spent"][0]["spent"]["cache_read"], 9_000);
         assert_eq!(charge["last_turn"], "woke on a timer");
         assert_eq!(
             charge["ran_on"],

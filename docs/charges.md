@@ -174,6 +174,11 @@ into the conversation's context (prompt tokens, cached or not; for a turn of sev
 counts the context once per request, an upper bound). The charges list shows it beside the record as
 `context_tokens`, and the app as `Conversation: N tokens`.
 
+What the turns took is counted too: each turn's tokens, its triage Agent's included, go on the day's count of the
+account that took it, as a Run's do, and on the charge's own record, a UTC day each, for the last `spent_days` days
+(`[registry.limits.charges]`, default 31). The charges list shows them as `spent`, and the app the last day as `Took N tokens on
+DAY`: input, output and cache writes, without what was read again from the cache.
+
 Before a wake, a conversation at or past the Station's `[harness]` setting is shortened, in
 this order:
 

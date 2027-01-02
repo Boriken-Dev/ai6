@@ -407,7 +407,7 @@ pub struct AccountState {
     pub sign_in_needed: Option<String>,
     /// When a Run last claimed it, as Unix seconds.
     pub last_used: Option<f64>,
-    /// Tokens its Runs used per UTC day (`YYYY-MM-DD`), the last few days.
+    /// Tokens its Runs and charges used per UTC day (`YYYY-MM-DD`), the last few days.
     #[serde(default)]
     pub daily_tokens: BTreeMap<String, u64>,
     /// Its login, when one is kept sealed in the Registry.

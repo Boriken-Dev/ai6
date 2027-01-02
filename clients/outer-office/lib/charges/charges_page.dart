@@ -255,6 +255,11 @@ class _ChargeCard extends StatelessWidget {
               OoTime(charge.lastWake, prefix: 'Last woke '),
               if (charge.contextTokens case final tokens?)
                 Text('Conversation: $tokens tokens', style: muted),
+              if (charge.lastSpent case final spent?)
+                Text(
+                  'Took ${spent.tokens} tokens on ${spent.day}',
+                  style: muted,
+                ),
               if (charge.lastTurn case final turn? when turn.isNotEmpty)
                 Text(
                   turn,

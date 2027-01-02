@@ -500,6 +500,7 @@ column ai6_rec_charges running_since INTEGER 0 0
 column ai6_rec_charges running_since_nsec INTEGER 0 0 
 column ai6_rec_charges scope TEXT 1 1 
 column ai6_rec_charges seen BLOB 1 0 
+column ai6_rec_charges spent BLOB 1 0 
 column ai6_rec_charges station TEXT 1 0 
 column ai6_rec_charges taken BLOB 1 0 
 column ai6_rec_charges triage_agent TEXT 0 0 

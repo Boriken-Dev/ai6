@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - **A Station clones missing project checkouts by itself.** An Operation a Station's own host runs, with a `repository` and a `path` that does not exist there yet, is cloned to that path in the background as the Station's own user, one clone at a time, into a folder beside the target renamed into place when whole (never touching an existing path, and dropping the losing copy if two Stations share a folder). While it runs, placement says the Station is fetching the project while check-ins and other Missions continue; stopping the Station stops the clone and removes its unfinished folder. A failure retries with a growing wait and reports a `checkout-clone` health event with any credential masked. On by default; `[ops] clone_missing = false` on a `station` record or `clone_missing = false` on an Operation turns it off live.
+- **What a charge's turns take is counted,** a day at a time on the charge and on the account they ran on: `spent` in the charges
+  list, `Took N tokens on DAY` in Outer Office. The Registry keeps the last `[registry.limits.charges] spent_days` days (31).
 - **A Station is on or off.** `ai6ctl stations off STATION --reason "..."` turns one off until `ai6ctl stations on STATION`, or for
   a time with `--for 15m`; so does the switch on the Station's page in Outer Office; `ai6 registry station-off` and `station-on` do it on a host while the gateway is down. A Station that is
   off takes no new Mission and nobody is woken for its silence. One that is on and silent is down however long ago it was last heard

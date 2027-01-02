@@ -22421,6 +22421,27 @@
                   "description": "Bytes of one message a person sends a charge, kept until its turn; past it the message is refused.",
                   "default": 16384,
                   "x-null-reads-as": "none"
+                },
+                "spent_days": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "title": "Days of a charge's spending",
+                  "description": "Days, in UTC, a charge's record keeps what its turns took; past it the oldest go.",
+                  "default": 31,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -22433,7 +22454,8 @@
                 "entry_bytes": 2048,
                 "seen": 1024,
                 "controls": 32,
-                "message_bytes": 16384
+                "message_bytes": 16384,
+                "spent_days": 31
               }
             }
           },
@@ -22672,7 +22694,8 @@
               "entry_bytes": 2048,
               "seen": 1024,
               "controls": 32,
-              "message_bytes": 16384
+              "message_bytes": 16384,
+              "spent_days": 31
             }
           }
         },

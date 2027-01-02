@@ -280,6 +280,29 @@ void main() {
     );
   });
 
+  test('a charge shows what its turns took on the last day', () {
+    Map<String, int> took(int input) => {
+      'input': input,
+      'output': 30,
+      'cache_read': 9000,
+      'cache_write': 200,
+      'cost_micro_usd': 5,
+    };
+    final charge = ChargeSummary.fromJson(
+      _charge(
+        'operation:G',
+        extra: {
+          'spent': [
+            {'day': '2027-01-01', 'spent': took(1)},
+            {'day': '2027-01-02', 'spent': took(700)},
+          ],
+        },
+      ),
+    );
+    expect(charge.lastSpent, (day: '2027-01-02', tokens: 930));
+    expect(ChargeSummary.fromJson(_charge('operation:L')).lastSpent, isNull);
+  });
+
   testWidgets(
     'the list shows each charge: state, Agent, where it runs, last wake',
     (tester) async {

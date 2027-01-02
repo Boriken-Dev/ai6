@@ -26,6 +26,7 @@ use super::runs::RanOn;
 use super::store::{FileRegistry, hex_digest, invalid_data, unix_time, validate_station_id};
 use crate::bounds::Limit;
 use crate::directorates::m::charges::ChargeScope;
+use crate::directorates::medical::usage::{UsageTotals, utc_day};
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
@@ -74,6 +75,11 @@ pub struct ChargeLimits {
     #[map(default = ChargeLimits::default().message_bytes)]
     #[builder(rank = "descending")]
     pub message_bytes: Limit,
+    /// Days, in UTC, a charge's record keeps what its turns took; past it the oldest go.
+    #[schema(title = "Days of a charge's spending")]
+    #[map(default = ChargeLimits::default().spent_days)]
+    #[builder(rank = "descending")]
+    pub spent_days: Limit,
 }
 
 impl Default for ChargeLimits {
@@ -86,6 +92,7 @@ impl Default for ChargeLimits {
             seen: Limit::at(1_024),
             controls: Limit::at(32),
             message_bytes: Limit::at(16 * KIB),
+            spent_days: Limit::at(31),
         }
     }
 }
@@ -295,6 +302,30 @@ pub struct ChargeRecord {
     /// when its last turn was given none, or anything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notices_unchanged: Option<NoticesUnchanged>,
+    /// What its turns and its triage Agent's took, a UTC day each, oldest first and bounded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spent: Vec<ChargeDay>,
+}
+
+/// What a charge's turns took on one UTC day.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChargeDay {
+    /// The day, `YYYY-MM-DD`.
+    pub day: String,
+    /// What its turns took that day.
+    pub spent: UsageTotals,
+}
+
+impl ChargeDay {
+    /// `spent` on `day`.
+    pub fn new(day: impl Into<String>, spent: UsageTotals) -> Self {
+        Self {
+            day: day.into(),
+            spent,
+        }
+    }
 }
 
 /// What the timer turns of a charge found of the notices it holds.
@@ -480,6 +511,8 @@ pub struct ChargeUpdate {
     pub ran_on: Option<RanOn>,
     /// What its timer turns found of its own notices; `Some(None)` forgets it.
     pub notices_unchanged: Option<Option<NoticesUnchanged>>,
+    /// What its turns took since the last write, added to the day of this one.
+    pub spent: UsageTotals,
 }
 
 impl ChargeUpdate {
@@ -907,6 +940,7 @@ pub(super) fn claim(
             triage: ChargeTriage::default(),
             ran_on: None,
             notices_unchanged: None,
+            spent: Vec::new(),
         });
     };
     let mut log = Vec::new();
@@ -1022,6 +1056,14 @@ pub(super) fn apply(
     }
     if let Some(found) = update.notices_unchanged {
         record.notices_unchanged = found;
+    }
+    if !update.spent.is_empty() {
+        let day = utc_day(now as i64);
+        match record.spent.iter_mut().find(|kept| kept.day == day) {
+            Some(kept) => kept.spent.add(&update.spent),
+            None => record.spent.push(ChargeDay::new(day, update.spent)),
+        }
+        keep_newest(&mut record.spent, limits.spent_days);
     }
     append_log(record, update.log, limits);
     if let Some(mut approvals) = update.approvals {
@@ -1421,9 +1463,57 @@ mod tests {
         a_restart_waits_once_is_taken_with_its_flag_and_a_next_wake_is_kept,
         the_triage_agents_run_turns_and_logbook_lines_are_kept_apart_from_the_charges,
         a_turns_revision_and_route_are_kept_on_the_charge,
+        what_the_turns_took_is_added_to_the_day,
     );
 
     const LONG: Duration = Duration::from_secs(600);
+
+    fn took(input: u64, output: u64) -> ChargeUpdate {
+        let mut update = ChargeUpdate::default();
+        update.spent.input = input;
+        update.spent.output = output;
+        update
+    }
+
+    fn what_the_turns_took_is_added_to_the_day(store: &dyn Store) {
+        let registry = store.handle();
+        let claimed = registry
+            .claim_charge("operation:G", "00", "station-a", LONG)
+            .unwrap();
+        assert!(claimed.spent.is_empty(), "no turn has run yet");
+        for update in [took(700, 20), ChargeUpdate::default(), took(300, 5)] {
+            registry
+                .update_charge("operation:G", "station-a", 1, None, update)
+                .unwrap();
+        }
+        let kept = registry.charge("operation:G").unwrap().unwrap().spent;
+        // A midnight between the writes puts them on two days.
+        let input: u64 = kept.iter().map(|day| day.spent.input).sum();
+        let output: u64 = kept.iter().map(|day| day.spent.output).sum();
+        assert_eq!((input, output), (1_000, 25), "{kept:?}");
+        assert!(kept.len() <= 2, "{kept:?}");
+    }
+
+    #[test]
+    fn a_charge_keeps_the_last_days_of_what_it_took() {
+        const DAY: f64 = 86_400.0;
+        let mut limits = ChargeLimits::default();
+        limits.spent_days = Limit::at(2);
+        let mut record: ChargeRecord = serde_json::from_value(serde_json::json!({
+            "scope": "operation:G", "agent": "00", "station": "s", "fence": 1,
+            "lease_expires": 1e9, "opened_at": 1.0
+        }))
+        .unwrap();
+        for (at, input) in [(0.0, 1), (DAY, 2), (DAY + 5.0, 4), (2.0 * DAY, 8)] {
+            apply(&mut record, ("s", 1), None, took(input, 0), at, &limits).unwrap();
+        }
+        let days: Vec<(&str, u64)> = record
+            .spent
+            .iter()
+            .map(|day| (day.day.as_str(), day.spent.input))
+            .collect();
+        assert_eq!(days, [("1970-01-02", 6), ("1970-01-03", 8)]);
+    }
 
     fn a_turns_revision_and_route_are_kept_on_the_charge(store: &dyn Store) {
         let registry = store.handle();

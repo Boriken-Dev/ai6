@@ -500,6 +500,7 @@ column ai6_rec_charges running_since bigint YES
 column ai6_rec_charges running_since_nsec integer YES 
 column ai6_rec_charges scope text NO 
 column ai6_rec_charges seen bytea NO 
+column ai6_rec_charges spent bytea NO 
 column ai6_rec_charges station text NO 
 column ai6_rec_charges taken bytea NO 
 column ai6_rec_charges triage_agent text YES 
