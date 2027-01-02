@@ -2,13 +2,15 @@
 //!
 //! Times are kept to the nanosecond: a control names the turn it started by the time that turn
 //! began, which is compared with the turns and the turn under way. A write decides on the charge
-//! alone, so it holds the table and takes no clock; leases lapse on the database's clock, read once
-//! the table is held.
+//! alone, so it holds the table and takes no clock. Leases lapse on the database's clock: a claim
+//! reads it once the table is held, a change of a charge before, since it writes only the record
+//! it read.
 
 use std::io;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use coqui_db::ErrorKind;
 use coqui_db::records::{Filter, Order, Table};
 use guatiao::Timestamp;
 
@@ -24,6 +26,9 @@ use crate::directorates::registry::charges::{
 };
 use crate::directorates::registry::control_note::{ControlNote, ResourceNote};
 use crate::directorates::registry::store::invalid_data;
+
+/// How often a change of a charge is tried without holding the charges while it is worked out.
+const UNHELD_TRIES: usize = 3;
 
 /// A [`ChargeRecord`] as the database keeps it.
 #[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
@@ -249,17 +254,22 @@ fn charge_in(tx: &mut Tx<'_>, scope: &str) -> io::Result<Option<ChargeRecord>> {
     Ok(found.map(|stored| stored.row.into()))
 }
 
+/// The row `record` is kept as.
+fn charge_row(record: &ChargeRecord, limits: &ChargeLimits) -> io::Result<ChargeRow> {
+    validate_scope(&record.scope)?;
+    if !bounded(record, limits.record_bytes)? {
+        return Err(invalid_data("charge record exceeds the size limit"));
+    }
+    ChargeRow::of(record)
+}
+
 /// Keeps `record` and answers it as it was kept.
 fn put_charge(
     tx: &mut Tx<'_>,
     record: &ChargeRecord,
     limits: &ChargeLimits,
 ) -> io::Result<ChargeRecord> {
-    validate_scope(&record.scope)?;
-    if !bounded(record, limits.record_bytes)? {
-        return Err(invalid_data("charge record exceeds the size limit"));
-    }
-    let row = ChargeRow::of(record)?;
+    let row = charge_row(record, limits)?;
     tx.records()?.put(&TABLE, &row)?;
     Ok(row.into())
 }
@@ -278,16 +288,44 @@ impl SqlRegistry {
     }
 
     /// Changes the record of `scope` on the database's clock.
-    fn change_charge<T>(
+    ///
+    /// The record is read and changed before the charges are held, and written only if nobody
+    /// wrote it meanwhile, so a Station far from the database holds the other writers up for the
+    /// write alone. A record that keeps changing is changed while held, after
+    /// [`UNHELD_TRIES`]; `change` runs once a try.
+    pub(super) fn change_charge<T>(
         &self,
         scope: &str,
-        change: impl FnOnce(&mut ChargeRecord, f64) -> Result<T, ChargeError>,
+        change: impl Fn(&mut ChargeRecord, f64) -> Result<T, ChargeError>,
     ) -> Result<(T, ChargeRecord), ChargeError> {
         validate_scope(scope)?;
+        let limits = self.current_limits().charges.clone();
+        for _ in 0..UNHELD_TRIES {
+            let now = self.db.read_lone(|tx| tx.now())?;
+            let found = self.read_lone(|tx| -> io::Result<_> {
+                Ok(tx.records()?.get(&TABLE, &[scope.into()])?)
+            })?;
+            let found = found.ok_or(ChargeError::NotFound)?;
+            let mut record = ChargeRecord::from(found.row);
+            let done = change(&mut record, now)?;
+            let row = charge_row(&record, &limits)?;
+            let written = self.db.write_records(|tx| -> Result<bool, ChargeError> {
+                tx.records()?.hold(&[&*TABLE]).map_err(io::Error::from)?;
+                let key = [scope.into()];
+                match tx.records()?.update_if(&TABLE, &key, found.revision, &row) {
+                    Ok(_) => Ok(true),
+                    Err(error) if error.kind() == ErrorKind::Conflict => Ok(false),
+                    Err(error) => Err(io::Error::from(error).into()),
+                }
+            })?;
+            if written {
+                return Ok((done, row.into()));
+            }
+        }
         self.write_charges(|tx, now| {
             let mut record = charge_in(tx, scope)?.ok_or(ChargeError::NotFound)?;
             let done = change(&mut record, now)?;
-            let record = put_charge(tx, &record, &self.current_limits().charges)?;
+            let record = put_charge(tx, &record, &limits)?;
             Ok((done, record))
         })
     }
@@ -329,7 +367,14 @@ impl ChargeStore for SqlRegistry {
     ) -> Result<ChargeRecord, ChargeError> {
         let limits = self.current_limits().charges.clone();
         self.change_charge(scope, |record, now| {
-            apply(record, (station, fence), renew, update, now, &limits)
+            apply(
+                record,
+                (station, fence),
+                renew,
+                update.clone(),
+                now,
+                &limits,
+            )
         })
         .map(|((), record)| record)
     }
@@ -355,7 +400,13 @@ impl ChargeStore for SqlRegistry {
     ) -> Result<ChargeControl, ChargeError> {
         let limits = self.current_limits().charges.clone();
         self.change_charge(scope, |record, now| {
-            add_control(record, by, ControlNote::Resource(note), now, &limits)
+            add_control(
+                record,
+                by,
+                ControlNote::Resource(note.clone()),
+                now,
+                &limits,
+            )
         })
         .map(|(control, _)| control)
     }

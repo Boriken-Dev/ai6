@@ -10,8 +10,9 @@ use super::tests::on_each_database;
 use super::{SqlOptions, SqlRegistry};
 use crate::directorates::registry::backend::*;
 use crate::directorates::registry::charges::{
-    ChargeError, ChargeLogEntry, ChargeRecord, ChargeUpdate,
+    ChargeControl, ChargeError, ChargeLogEntry, ChargeRecord, ChargeUpdate, add_message,
 };
+use crate::directorates::registry::control_note::ControlNote;
 
 fn insert_charge(database: &coqui_db::Database, scope: &str, record: &str) {
     insert(
@@ -180,5 +181,41 @@ fn a_holder_whose_lease_another_took_writes_nothing_and_a_renewal_takes_no_clock
         eprintln!("a charge's write: {sent}");
         assert!(sent <= 6, "{sent}");
         assert_eq!(super::moves_tests::int(&raw(location), clock), before);
+    });
+}
+
+/// Another writer comes in while a far Station works a change out: neither waits for the other,
+/// and neither change is lost. The last round has more writers than a change is tried for.
+#[test]
+fn a_change_of_a_charge_is_worked_out_while_others_write() {
+    on_each_database(|location| {
+        let registry = SqlRegistry::open(location).unwrap();
+        let other = SqlRegistry::open(location).unwrap();
+        let long = Duration::from_secs(600);
+        registry.claim_charge("m", "M", "s-1", long).unwrap();
+        let limits = registry.current_limits().charges.clone();
+        for (round, meanwhile) in [0_usize, 1, 3].into_iter().enumerate() {
+            let tries = std::cell::Cell::new(0);
+            let (_, record) = registry
+                .change_charge("m", |record, now| {
+                    let tried = tries.replace(tries.get() + 1);
+                    // The try that holds the charges keeps every other writer out.
+                    if tried < meanwhile {
+                        let text = format!("other {round}.{tried}");
+                        other.send_charge_message("m", "o", &text).unwrap();
+                    }
+                    add_message(record, "s", &format!("own {round}"), now, &limits)
+                })
+                .unwrap();
+            assert_eq!(tries.get(), meanwhile + 1);
+            let kept = registry.charge("m").unwrap().unwrap();
+            assert_eq!(kept, record);
+            let count = |from: &str| {
+                let asked = |control: &&ChargeControl| matches!(&control.note, ControlNote::Text(text) if text.starts_with(from));
+                kept.controls.iter().filter(asked).count()
+            };
+            assert_eq!(count(&format!("other {round}.")), meanwhile);
+            assert_eq!(count(&format!("own {round}")), 1);
+        }
     });
 }
