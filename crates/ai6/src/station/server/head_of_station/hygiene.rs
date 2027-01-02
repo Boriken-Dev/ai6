@@ -758,7 +758,8 @@ mod tests {
             .lock()
             .unwrap()
             .replace(&pid.to_string(), "<pid>")
-            .replace(root.path().to_str().unwrap(), "<root>");
+            .replace("\\\\", "/")
+            .replace(&root.path().to_str().unwrap().replace('\\', "/"), "<root>");
         crate::golden::check(
             "station_tidy_replies.txt",
             &crate::golden::mask(&recorded, &["request_id", "expires_at"]),
