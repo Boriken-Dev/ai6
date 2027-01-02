@@ -97,6 +97,26 @@ fn a_charge_kept_as_text_moves_with_every_field_and_back() {
 }
 
 #[test]
+fn a_database_from_before_a_charges_spending_was_counted_gets_the_column() {
+    on_each_database(|location| {
+        let registry = SqlRegistry::open(location).unwrap();
+        registry
+            .claim_charge("m", "M", "s-1", Duration::from_secs(600))
+            .unwrap();
+        drop(registry);
+        raw(location)
+            .write(|tx| {
+                tx.batch("ALTER TABLE ai6_rec_charges DROP COLUMN spent")?;
+                tx.batch("UPDATE coqui_db_schema SET version = 1 WHERE name = 'ai6_records_2'")
+            })
+            .unwrap();
+        let kept = SqlRegistry::open(location).unwrap().charges().unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!((kept[0].scope.as_str(), kept[0].spent.len()), ("m", 0));
+    });
+}
+
+#[test]
 fn a_charge_that_does_not_read_stops_the_start_by_name_and_is_not_quoted() {
     on_each_database(|location| {
         make_earlier(location);

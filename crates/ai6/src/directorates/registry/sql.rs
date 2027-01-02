@@ -406,13 +406,15 @@ fn records_1() -> io::Result<RecordSchema> {
         .build()?)
 }
 
-/// The tables of records schema version 4 added.
+/// The tables of records schema version 4 added. This one's version grows with a column of one of
+/// its tables: version 2 added what a charge's turns took.
 fn records_2() -> io::Result<RecordSchema> {
-    Ok(RecordSchema::builder("ai6_records_2", 1)
+    Ok(RecordSchema::builder("ai6_records_2", 2)
         .table(&approvals::TABLE)
         .table(&approvals::CLASS_TABLE)
         .table(&final_reports::TABLE)
         .table(&charges::TABLE)
+        .step(2, Step::add_column("ai6_rec_charges", "spent"))
         .require_hold()
         .build()?)
 }
