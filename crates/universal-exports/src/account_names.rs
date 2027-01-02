@@ -9,11 +9,11 @@ use ai6::{
     AccountRef, ConfigRecord, ConfigScope, RegistryBackend, RenameError, Renaming, RosterErrorKind,
     RosterHold, StoredRecord,
 };
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use guatiao::{List, Map, TryAsMut, TryAsRef, Value};
 
+use crate::answer::Input;
 use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_user, unix_timestamp};
 
 /// The pool records are configuration: changing their names takes what editing them takes.
@@ -26,7 +26,7 @@ pub(crate) async fn rename_pool(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(pool): Path<String>,
-    Json(asked): Json<RenamePool>,
+    Input(asked): Input<RenamePool>,
 ) -> Result<StatusCode, ApiError> {
     let renaming = Renaming::Pool {
         from: pool,
@@ -42,7 +42,7 @@ pub(crate) async fn rename_account(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((pool, account)): Path<(String, String)>,
-    Json(asked): Json<RenameAccount>,
+    Input(asked): Input<RenameAccount>,
 ) -> Result<StatusCode, ApiError> {
     let renaming = Renaming::Account {
         to: AccountRef::new(

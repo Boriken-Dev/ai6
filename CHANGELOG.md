@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **The gateway answers in the format a caller asks for:** Guatiao's wire format, YAML or TOML as well as JSON, by `Accept` and
+  `Content-Type`, on the routes for access, accounts, pools, loadouts, held briefs, Mission issues, clearances and documents.
 - **A Station clones missing project checkouts by itself.** An Operation a Station's own host runs, with a `repository` and a `path` that does not exist there yet, is cloned to that path in the background as the Station's own user, one clone at a time, into a folder beside the target renamed into place when whole (never touching an existing path, and dropping the losing copy if two Stations share a folder). While it runs, placement says the Station is fetching the project while check-ins and other Missions continue; stopping the Station stops the clone and removes its unfinished folder. A failure retries with a growing wait and reports a `checkout-clone` health event with any credential masked. On by default; `[ops] clone_missing = false` on a `station` record or `clone_missing = false` on an Operation turns it off live.
 - **Stations share a project's source with no public push.** `repository = "station:ID"` on an Operation clones from that
   Station's own checkout, commits not pushed anywhere included, and `workspace.settings.checkpoint_remote = "station:ID"` saves

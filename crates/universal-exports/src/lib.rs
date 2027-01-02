@@ -9,6 +9,7 @@ mod account_pins;
 mod account_sign_in;
 mod accounts;
 mod agents;
+mod answer;
 mod api_error;
 mod apply_diff;
 mod attachments;

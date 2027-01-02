@@ -1,12 +1,13 @@
 //! What a person sends to link, comment on, update and create issues for a Mission, and to decide
 //! an issue proposal.
 
+use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 
 use crate::directorates::registry::mission_issues::LinkRelation;
 
 /// A question waiting for an answer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 pub struct QuestionView {
     /// When it was asked, Unix seconds.
     pub asked_at: f64,
@@ -15,8 +16,9 @@ pub struct QuestionView {
 }
 
 /// The body of `POST .../missions/{mission}/issues`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct LinkRequest {
     /// `TRACKER:ITEM`.
     pub issue: String,
@@ -26,43 +28,54 @@ pub struct LinkRequest {
 }
 
 /// The body of `POST .../missions/{mission}/issues/{issue}/comments`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct CommentRequest {
     /// The comment.
     pub body: String,
 }
 
 /// The body of `POST .../missions/{mission}/issues/{issue}/update`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
+)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct UpdateRequest {
     /// Labels to add.
     #[serde(default)]
+    #[map(default)]
     pub add_labels: Vec<String>,
     /// Labels to remove.
     #[serde(default)]
+    #[map(default)]
     pub remove_labels: Vec<String>,
     /// The workflow transition to make.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition: Option<String>,
     /// Close the issue.
     #[serde(default)]
+    #[map(default)]
     pub close: bool,
     /// Reopen the issue.
     #[serde(default)]
+    #[map(default)]
     pub reopen: bool,
     /// Assignees to add.
     #[serde(default)]
+    #[map(default)]
     pub add_assignees: Vec<String>,
     /// Assignees to remove.
     #[serde(default)]
+    #[map(default)]
     pub remove_assignees: Vec<String>,
 }
 
 /// The body of `POST .../issues`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct CreateRequest {
     /// The tracker instance to create it in.
     pub tracker: String,
@@ -70,9 +83,11 @@ pub struct CreateRequest {
     pub title: String,
     /// Its body.
     #[serde(default)]
+    #[map(default)]
     pub body: String,
     /// Its labels.
     #[serde(default)]
+    #[map(default)]
     pub labels: Vec<String>,
     /// Its type, when the tracker has them.
     pub issue_type: Option<String>,
@@ -85,17 +100,24 @@ pub struct CreateRequest {
 }
 
 /// The body of `POST .../issue-proposals/{id}/approve`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
+)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct ApproveRequest {
     /// Add the intake labels to what it creates; needs `mission.create` too.
     #[serde(default)]
+    #[map(default)]
     pub mark_ready: bool,
 }
 
 /// The body of `POST .../issue-proposals/{id}/reject`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
+)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct RejectRequest {
     /// Why, for the record.
     #[serde(default, skip_serializing_if = "Option::is_none")]

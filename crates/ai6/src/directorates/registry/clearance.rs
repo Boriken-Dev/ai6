@@ -21,8 +21,18 @@ use crate::directorates::m::roster::ClearanceLevel;
 
 /// An Agent's clearance in one Operation, raised by green ink or lowered by a person.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct ClearanceGrant {
     /// The Agent codename.
     pub agent: String,

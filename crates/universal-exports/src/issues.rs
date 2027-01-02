@@ -28,8 +28,12 @@ use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use guatiao::{FromValue, Schema, ToValue};
 use serde::Serialize;
 use uuid::Uuid;
+
+use crate::answer::{Input, answer, answer_status};
 
 use crate::{
     ApiError, Gateway, GatewayError, authorize_operation_action, bearer,
@@ -41,7 +45,7 @@ const NO_MISSION: &str = "operation-created";
 
 /// A linked issue and what the Mission said on it.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, FromValue, Schema)]
 pub struct IssueView {
     /// `TRACKER:ITEM`, as every route under the Mission names it.
     pub issue: String,
@@ -50,6 +54,7 @@ pub struct IssueView {
     /// The provider-local item.
     pub item: String,
     /// A link to the issue.
+    #[map(none = null, default)]
     pub url: Option<String>,
     /// `source`, `related`, `child`, `parent` or `mirror`.
     pub relation: LinkRelation,
@@ -58,20 +63,24 @@ pub struct IssueView {
     /// Who linked it.
     pub linked_by: String,
     /// The issue's title when last read. Untrusted text.
+    #[map(none = null, default)]
     pub title: Option<String>,
     /// `open` or `closed` when last read.
+    #[map(none = null, default)]
     pub issue_state: Option<String>,
     /// The labels when last read. Untrusted text.
     pub labels: Vec<String>,
     /// The phase AI6 last wrote on it.
+    #[map(none = null, default)]
     pub phase: Option<String>,
     /// The open question on it, if any.
+    #[map(none = null, default)]
     pub open_question: Option<QuestionView>,
 }
 
 /// One write to a tracker, without its text.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, FromValue, Schema)]
 pub struct EntryView {
     /// The entry.
     pub id: String,
@@ -84,8 +93,10 @@ pub struct EntryView {
     /// `pending`, `held` (waiting for green ink), `sending`, `posted`, `refused` or `failed`.
     pub state: ai6::directorates::registry::mission_issues::OutboxState,
     /// Where it went, once posted.
+    #[map(none = null, default)]
     pub url: Option<String>,
     /// Why it was refused or failed.
+    #[map(none = null, default)]
     pub reason: Option<String>,
     /// What a creation could not carry over.
     pub dropped: Vec<String>,
@@ -95,7 +106,7 @@ pub struct EntryView {
 
 /// How many comments came in, and what became of them.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, ToValue, FromValue, Schema)]
 pub struct ReplyCounts {
     /// Reached the Agent.
     pub delivered: usize,
@@ -107,7 +118,7 @@ pub struct ReplyCounts {
 
 /// `GET .../missions/{mission}/issues`.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, FromValue, Schema)]
 pub struct MissionIssues {
     /// The links, unlinked ones left out.
     pub issues: Vec<IssueView>,
@@ -119,7 +130,7 @@ pub struct MissionIssues {
 
 /// What a write came to.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, FromValue, Schema)]
 pub struct IssueWrite {
     /// The issue it concerns, when it names one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,6 +145,7 @@ pub struct IssueWrite {
     pub state: String,
     /// Whether the comment answered the open question on the issue.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[map(default, skip_serializing_if = "std::ops::Not::not")]
     pub answered: bool,
 }
 
@@ -321,7 +333,7 @@ pub(crate) async fn list(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, mission_id)): Path<(String, String)>,
-) -> Result<Json<MissionIssues>, ApiError> {
+) -> Result<Response, ApiError> {
     let mission_id = crate::mission_key(&gateway, &mission_id).await?;
     let (_, operation, registry) =
         authorized(&gateway, &headers, operation_id, "mission.read").await?;
@@ -356,7 +368,7 @@ pub(crate) async fn list(
         })
     })
     .await?;
-    Ok(Json(view))
+    Ok(answer(&headers, &view))
 }
 
 fn view_of(link: IssueLink, questions: &[IssueQuestion]) -> IssueView {
@@ -417,8 +429,8 @@ pub(crate) async fn link(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, mission_id)): Path<(String, String)>,
-    Json(request): Json<LinkRequest>,
-) -> Result<Json<IssueWrite>, ApiError> {
+    Input(request): Input<LinkRequest>,
+) -> Result<Response, ApiError> {
     let mission_id = crate::mission_key(&gateway, &mission_id).await?;
     let (tracker, item) = split_reference(&request.issue)?;
     let relation = request.relation.unwrap_or(LinkRelation::Related);
@@ -455,13 +467,16 @@ pub(crate) async fn link(
         at,
     )
     .await?;
-    Ok(Json(IssueWrite {
-        issue: Some(request.issue),
-        entry: Some(entry),
-        proposal: None,
-        state: "linked".to_owned(),
-        answered: false,
-    }))
+    Ok(answer(
+        &headers,
+        &IssueWrite {
+            issue: Some(request.issue),
+            entry: Some(entry),
+            proposal: None,
+            state: "linked".to_owned(),
+            answered: false,
+        },
+    ))
 }
 
 /// Writes the link active with the entry that has the Headquarters Station read the issue.
@@ -496,7 +511,7 @@ pub(crate) async fn unlink(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, mission_id, reference)): Path<(String, String, String)>,
-) -> Result<Json<IssueWrite>, ApiError> {
+) -> Result<Response, ApiError> {
     let mission_id = crate::mission_key(&gateway, &mission_id).await?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "issue.link").await?;
@@ -515,13 +530,16 @@ pub(crate) async fn unlink(
         at,
     )
     .await?;
-    Ok(Json(IssueWrite {
-        issue: Some(reference),
-        entry: None,
-        proposal: None,
-        state: "unlinked".to_owned(),
-        answered: false,
-    }))
+    Ok(answer(
+        &headers,
+        &IssueWrite {
+            issue: Some(reference),
+            entry: None,
+            proposal: None,
+            state: "unlinked".to_owned(),
+            answered: false,
+        },
+    ))
 }
 
 /// `POST .../missions/{mission_id}/issues/{reference}/accept`: accepts a link an Agent proposed.
@@ -529,7 +547,7 @@ pub(crate) async fn accept(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, mission_id, reference)): Path<(String, String, String)>,
-) -> Result<Json<IssueWrite>, ApiError> {
+) -> Result<Response, ApiError> {
     let mission_id = crate::mission_key(&gateway, &mission_id).await?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "issue.link").await?;
@@ -550,13 +568,16 @@ pub(crate) async fn accept(
         at,
     )
     .await?;
-    Ok(Json(IssueWrite {
-        issue: Some(reference),
-        entry: Some(entry),
-        proposal: None,
-        state: "linked".to_owned(),
-        answered: false,
-    }))
+    Ok(answer(
+        &headers,
+        &IssueWrite {
+            issue: Some(reference),
+            entry: Some(entry),
+            proposal: None,
+            state: "linked".to_owned(),
+            answered: false,
+        },
+    ))
 }
 
 /// Takes a token from the Mission's and the Operation's buckets, the ones an Agent's posts take.
@@ -608,8 +629,8 @@ pub(crate) async fn comment(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, mission_id, reference)): Path<(String, String, String)>,
-    Json(request): Json<CommentRequest>,
-) -> Result<Json<IssueWrite>, ApiError> {
+    Input(request): Input<CommentRequest>,
+) -> Result<Response, ApiError> {
     let mission_id = crate::mission_key(&gateway, &mission_id).await?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "issue.comment").await?;
@@ -674,13 +695,16 @@ pub(crate) async fn comment(
         at,
     )
     .await?;
-    Ok(Json(IssueWrite {
-        issue: Some(reference),
-        entry: Some(queued),
-        proposal: None,
-        state: "queued".to_owned(),
-        answered,
-    }))
+    Ok(answer(
+        &headers,
+        &IssueWrite {
+            issue: Some(reference),
+            entry: Some(queued),
+            proposal: None,
+            state: "queued".to_owned(),
+            answered,
+        },
+    ))
 }
 
 /// `POST .../missions/{mission_id}/issues/{reference}/update`: changes labels, workflow state or
@@ -689,8 +713,8 @@ pub(crate) async fn update(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, mission_id, reference)): Path<(String, String, String)>,
-    Json(request): Json<UpdateRequest>,
-) -> Result<Json<IssueWrite>, ApiError> {
+    Input(request): Input<UpdateRequest>,
+) -> Result<Response, ApiError> {
     let mission_id = crate::mission_key(&gateway, &mission_id).await?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "issue.update").await?;
@@ -738,13 +762,16 @@ pub(crate) async fn update(
         at,
     )
     .await?;
-    Ok(Json(IssueWrite {
-        issue: Some(reference),
-        entry: Some(queued),
-        proposal: None,
-        state: "queued".to_owned(),
-        answered: false,
-    }))
+    Ok(answer(
+        &headers,
+        &IssueWrite {
+            issue: Some(reference),
+            entry: Some(queued),
+            proposal: None,
+            state: "queued".to_owned(),
+            answered: false,
+        },
+    ))
 }
 
 /// `POST /v1/user/operations/{operation_id}/issues`: creates an issue, optionally linked to a
@@ -754,8 +781,8 @@ pub(crate) async fn create(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(operation_id): Path<String>,
-    Json(request): Json<CreateRequest>,
-) -> Result<(StatusCode, Json<IssueWrite>), ApiError> {
+    Input(request): Input<CreateRequest>,
+) -> Result<Response, ApiError> {
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "issue.create").await?;
     if starts_work(&gateway, &operation, request.labels.clone()).await {
@@ -836,15 +863,16 @@ pub(crate) async fn create(
         at,
     )
     .await?;
-    Ok((
+    Ok(answer_status(
         StatusCode::ACCEPTED,
-        Json(IssueWrite {
+        &headers,
+        &IssueWrite {
             issue: None,
             entry: None,
             proposal: Some(stored),
             state: "approved".to_owned(),
             answered: false,
-        }),
+        },
     ))
 }
 

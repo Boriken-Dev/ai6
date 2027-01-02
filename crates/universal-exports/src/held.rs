@@ -17,8 +17,12 @@ use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
+use axum::response::Response;
+use guatiao::{FromValue, Schema, ToValue};
 use serde::Serialize;
 use uuid::Uuid;
+
+use crate::answer::{Input, answer};
 
 use crate::{
     ApiError, Gateway, GatewayError, authorize_operation_action, bearer,
@@ -39,7 +43,7 @@ pub struct HeldBriefEntry {
 /// One held brief as `mission.read` sees it: that it is held, and why in kinds, never its
 /// text.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, FromValue, Schema)]
 pub struct HeldBriefSummary {
     /// The key the release and refuse routes take.
     pub key: String,
@@ -108,7 +112,7 @@ fn rate_reason(held: &HeldBrief) -> Option<String> {
 
 /// What became of a held brief.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToValue, Schema)]
 pub struct HeldBriefDecision {
     /// The Operation.
     pub operation_id: String,
@@ -220,15 +224,13 @@ pub(crate) async fn list(
     ))
 }
 
-/// `GET /v1/user/operations/{operation_id}/held-briefs/summary`: the briefs vetting holds,
-/// oldest first, with no text of theirs. Needs `mission.read`, not `mission.create`.
-pub(crate) async fn summary(
-    State(gateway): State<Gateway>,
-    headers: HeaderMap,
-    Path(operation_id): Path<String>,
-) -> Result<Json<Vec<HeldBriefSummary>>, ApiError> {
+pub(crate) async fn summary_data(
+    gateway: &Gateway,
+    headers: &HeaderMap,
+    operation_id: String,
+) -> Result<Vec<HeldBriefSummary>, ApiError> {
     let (_, operation, registry) =
-        authorized_for(&gateway, &headers, operation_id, "mission.read").await?;
+        authorized_for(gateway, headers, operation_id, "mission.read").await?;
     let operation = operation.to_string();
     let title_chars = gateway.config.unex().text.mission_title_chars;
     let held = tokio::task::spawn_blocking(move || {
@@ -237,11 +239,21 @@ pub(crate) async fn summary(
     .await
     .map_err(|_| ApiError::internal())?
     .map_err(registry_error)?;
-    Ok(Json(
-        held.iter()
-            .map(|held| HeldBriefSummary::of(held, title_chars))
-            .collect(),
-    ))
+    Ok(held
+        .iter()
+        .map(|held| HeldBriefSummary::of(held, title_chars))
+        .collect())
+}
+
+/// `GET /v1/user/operations/{operation_id}/held-briefs/summary`: the briefs vetting holds,
+/// oldest first, with no text of theirs. Needs `mission.read`, not `mission.create`.
+pub(crate) async fn summary(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(operation_id): Path<String>,
+) -> Result<Response, ApiError> {
+    let summaries = summary_data(&gateway, &headers, operation_id).await?;
+    Ok(answer(&headers, &summaries))
 }
 
 /// `GET /v1/user/operations/{operation_id}/held-briefs/{key}/document`: a held brief as a
@@ -309,7 +321,7 @@ pub(crate) async fn release(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, key)): Path<(String, String)>,
-) -> Result<Json<HeldBriefDecision>, ApiError> {
+) -> Result<Response, ApiError> {
     let key = crate::mission_key(&gateway, &key).await?;
     valid_key(&key)?;
     let (person, operation, registry) = authorized(&gateway, &headers, operation_id).await?;
@@ -321,11 +333,14 @@ pub(crate) async fn release(
         .map_err(|_| ApiError::internal())?
         .map_err(registry_error)?;
     record(registry, &person, &operation, &key, "released", now).await?;
-    Ok(Json(HeldBriefDecision {
-        operation_id: operation.to_string(),
-        key,
-        state: "queued",
-    }))
+    Ok(answer(
+        &headers,
+        &HeldBriefDecision {
+            operation_id: operation.to_string(),
+            key,
+            state: "queued",
+        },
+    ))
 }
 
 /// `POST /v1/user/operations/{operation_id}/held-briefs/{key}/refuse`: files the brief as
@@ -334,8 +349,8 @@ pub(crate) async fn refuse(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, key)): Path<(String, String)>,
-    Json(request): Json<RefuseRequest>,
-) -> Result<Json<HeldBriefDecision>, ApiError> {
+    Input(request): Input<RefuseRequest>,
+) -> Result<Response, ApiError> {
     let key = crate::mission_key(&gateway, &key).await?;
     valid_key(&key)?;
     let reason = request.reason.unwrap_or_default().trim().to_owned();
@@ -362,11 +377,14 @@ pub(crate) async fn refuse(
     .map_err(|_| ApiError::internal())?
     .map_err(registry_error)?;
     record(registry, &person, &operation, &key, "refused", now).await?;
-    Ok(Json(HeldBriefDecision {
-        operation_id: operation.to_string(),
-        key,
-        state: "refused",
-    }))
+    Ok(answer(
+        &headers,
+        &HeldBriefDecision {
+            operation_id: operation.to_string(),
+            key,
+            state: "refused",
+        },
+    ))
 }
 
 /// `POST /v1/user/operations/{operation_id}/held-briefs/{key}/confirm`: a person verifies that
@@ -377,7 +395,7 @@ pub(crate) async fn confirm(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, key)): Path<(String, String)>,
-) -> Result<Json<HeldBriefDecision>, ApiError> {
+) -> Result<Response, ApiError> {
     let key = crate::mission_key(&gateway, &key).await?;
     valid_key(&key)?;
     let (person, operation, registry) = authorized(&gateway, &headers, operation_id).await?;
@@ -420,11 +438,14 @@ pub(crate) async fn confirm(
     .map_err(|_| ApiError::internal())?
     .map_err(registry_error)?;
     record(registry, &person, &operation, &key, "confirmed", now).await?;
-    Ok(Json(HeldBriefDecision {
-        operation_id: operation.to_string(),
-        key,
-        state: "already_implemented",
-    }))
+    Ok(answer(
+        &headers,
+        &HeldBriefDecision {
+            operation_id: operation.to_string(),
+            key,
+            state: "already_implemented",
+        },
+    ))
 }
 
 /// The outcome a person's confirmation files: what the tracker proved, and who confirmed it.
@@ -447,7 +468,7 @@ fn landed_outcome(key: &str, by: &str, finding: Option<&ai6::Finding>) -> ai6::M
 
 /// A brief withdrawn before any Station took it.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, Schema)]
 pub struct WithdrawnBrief {
     /// The Operation.
     pub operation_id: String,
@@ -560,8 +581,8 @@ pub(crate) async fn withdraw(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, mission_id)): Path<(String, String)>,
-    Json(request): Json<ai6::wire::notes::WithdrawNote>,
-) -> Result<Json<WithdrawnBrief>, ApiError> {
+    Input(request): Input<ai6::wire::notes::WithdrawNote>,
+) -> Result<Response, ApiError> {
     let key = crate::mission_key(&gateway, &mission_id).await?;
     valid_key(&key)?;
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
@@ -578,12 +599,15 @@ pub(crate) async fn withdraw(
             ));
         }
     };
-    Ok(Json(WithdrawnBrief {
-        operation_id: operation.to_string(),
-        mission_id: key,
-        state: "withdrawn",
-        reason: withdrawn.reason,
-    }))
+    Ok(answer(
+        &headers,
+        &WithdrawnBrief {
+            operation_id: operation.to_string(),
+            mission_id: key,
+            state: "withdrawn",
+            reason: withdrawn.reason,
+        },
+    ))
 }
 
 #[cfg(test)]

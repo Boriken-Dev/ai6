@@ -12,6 +12,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 
 use super::limits::IssueLimits;
@@ -20,8 +21,9 @@ use super::store::{FileRegistry, invalid_data, safe_component, validate_registry
 use crate::wire::{OpaqueJson, Ordered};
 
 /// How a linked issue relates to its Mission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum LinkRelation {
     /// The issue the Mission started from.
     Source,
@@ -36,8 +38,9 @@ pub enum LinkRelation {
 }
 
 /// Whether a link is in force.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum LinkState {
     /// Suggested and waiting for a person.
     Proposed,
@@ -317,8 +320,9 @@ pub struct IssueProposal {
 }
 
 /// What an outbox entry writes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum OutboxKind {
     /// The Station's status comment, labels and transitions.
     Status,
@@ -337,8 +341,9 @@ pub enum OutboxKind {
 }
 
 /// Where an outbox entry is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum OutboxState {
     /// Waiting for the Headquarters Station.
     Pending,

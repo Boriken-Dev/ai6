@@ -9,11 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use ai6::wire::pools::{AddStation, BoardClaim, BoardLoginRequest};
 use ai6::{AccountRef, AccountState, AuditRecord};
 use ai6_diptel::OperationId;
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use guatiao::{FromValue, Schema, ToValue};
 use serde::Serialize;
 use uuid::Uuid;
+
+use crate::answer::{Input, answer, answer_status};
 
 use crate::{
     ApiError, Gateway, GatewayError, authorize_operation_action, authorize_resource_action, bearer,
@@ -22,15 +25,18 @@ use crate::{
 
 /// One quota window as the board shows it.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, FromValue, Schema)]
 pub struct BoardWindow {
     /// The window's name (`five_hour`, `seven_day`, `codex:weekly`, ...).
     pub name: String,
     /// Thousandths used, when the provider reported a figure.
+    #[map(none = null, default)]
     pub used_permille: Option<u16>,
     /// When it resets, as Unix seconds.
+    #[map(none = null, default)]
     pub resets_at: Option<f64>,
     /// The provider's status for it, when reported.
+    #[map(none = null, default)]
     pub status: Option<String>,
     /// The models it covers, when the provider names them; empty for every model.
     pub models: Vec<String>,
@@ -40,19 +46,21 @@ pub struct BoardWindow {
 
 /// The last time a person asked for an account's usage to be read now, and how it went.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, FromValue, Schema)]
 pub struct BoardUsageRead {
     /// When it was asked, as Unix seconds.
     pub requested_at: f64,
     /// When a Station answered, as Unix seconds; absent while it waits.
+    #[map(none = null, default)]
     pub answered_at: Option<f64>,
     /// How it went: `read`, `reading from <age> ago` or `not read: <why>`; never a credential.
+    #[map(none = null, default)]
     pub result: Option<String>,
 }
 
 /// What the board shows of a login kept sealed in the Registry: never the login.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, FromValue, Schema)]
 pub struct BoardLogin {
     /// The Stations it is sealed to.
     pub stations: Vec<String>,
@@ -60,22 +68,30 @@ pub struct BoardLogin {
     /// today.
     pub every_station: bool,
     /// When it ends, as Unix seconds, when its files say.
+    #[map(none = null, default)]
     pub expires_at: Option<f64>,
     /// When a renewed copy last reached the Registry, as Unix seconds.
+    #[map(none = null, default)]
     pub renewed_at: Option<f64>,
     /// The Station holding its renewal lease now.
+    #[map(none = null, default)]
     pub renewal_held_by: Option<String>,
     /// When that lease lapses unless it is renewed, as Unix seconds.
+    #[map(none = null, default)]
     pub renewal_held_until: Option<f64>,
     /// How the last renewal ended: `renewed`, `unchanged`, `failed: <why>` or `added`.
+    #[map(none = null, default)]
     pub last_result: Option<String>,
     /// When it ended, as Unix seconds.
+    #[map(none = null, default)]
     pub last_attempt_at: Option<f64>,
     /// Renewals that failed since the last that did not.
     pub failures: u32,
     /// Why a person is needed, when one is.
+    #[map(none = null, default)]
     pub needs_person: Option<String>,
     /// What to run on a host where the CLI is signed in, when a person is needed.
+    #[map(none = null, default)]
     pub needs_person_command: Option<String>,
     /// Changes a person asked for that wait for a Station holding the login.
     pub requests: Vec<BoardLoginRequest>,
@@ -155,7 +171,7 @@ fn board_login(
 
 /// One pool account on the board.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, FromValue, Schema)]
 pub struct BoardAccount {
     /// The pool ID.
     pub pool: String,
@@ -172,13 +188,19 @@ pub struct BoardAccount {
     /// The kind's settings that name no credential, as the Station reads them: never a credential, whatever the
     /// record holds.
     #[serde(skip_serializing_if = "ai6::provider_settings::ChosenSettings::is_empty")]
+    #[map(
+        default,
+        skip_serializing_if = "ai6::provider_settings::ChosenSettings::is_empty"
+    )]
     pub settings: ai6::provider_settings::ChosenSettings,
     /// What using the kind brings with it, as its provider says it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[map(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<String>,
     /// Its priority.
     pub priority: i64,
     /// The most Runs that may use its login at once: the least any account over the login sets.
+    #[map(none = null, default)]
     pub max_concurrent: Option<usize>,
     /// It is switched off: it takes no new Run.
     pub off: bool,
@@ -192,23 +214,27 @@ pub struct BoardAccount {
     /// The quota windows last reported.
     pub windows: Vec<BoardWindow>,
     /// Until when its provider refuses work, as Unix seconds, while it does.
+    #[map(none = null, default)]
     pub limited_until: Option<f64>,
     /// Why a person must sign it in again, when its provider refused the login; it does not lapse.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sign_in_needed: Option<String>,
     /// When a Run last took it, as Unix seconds.
+    #[map(none = null, default)]
     pub last_used: Option<f64>,
     /// Tokens its Runs used today (UTC).
     pub tokens_today: u64,
     /// Its login, when one is kept sealed in the Registry.
+    #[map(none = null, default)]
     pub login: Option<BoardLogin>,
     /// The last request that its usage be read now, when a person made one.
+    #[map(none = null, default)]
     pub usage_read: Option<BoardUsageRead>,
 }
 
 /// The board for one Operation.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToValue, FromValue, Schema)]
 pub struct PoolBoard {
     /// The Operation.
     pub operation_id: String,
@@ -334,7 +360,7 @@ const ASSISTANT_RESOURCE: &str = "config:assistant";
 pub(crate) async fn assistant_pools(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-) -> Result<Json<PoolBoard>, ApiError> {
+) -> Result<Response, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(
         &gateway,
@@ -354,14 +380,15 @@ pub(crate) async fn assistant_pools(
     .await
     .map_err(|_| ApiError::internal())?
     .map_err(|_| ApiError::internal())?;
-    Ok(Json(PoolBoard {
+    let board = PoolBoard {
         accounts: book
             .accounts
             .into_iter()
             .filter_map(|state| assistant_account(state, &every, book.now))
             .collect(),
         operation_id: String::new(),
-    }))
+    };
+    Ok(answer(&headers, &board))
 }
 
 /// `POST /v1/user/assistant/pools/{pool}/{account}/clear-limit`: lifts the provider limit of an
@@ -417,15 +444,14 @@ pub(crate) async fn clear_assistant_limit(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `GET /v1/user/operations/{operation_id}/pools`: needs `pool.read` on the Operation.
-pub(crate) async fn operation_pools(
-    State(gateway): State<Gateway>,
-    headers: HeaderMap,
-    Path(operation_id): Path<String>,
-) -> Result<Json<PoolBoard>, ApiError> {
-    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+pub(crate) async fn operation_pools_data(
+    gateway: &Gateway,
+    headers: &HeaderMap,
+    operation_id: String,
+) -> Result<PoolBoard, ApiError> {
+    let person = resolve_user(gateway, bearer(headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
-    authorize_operation_action(&gateway, person, &operation, "pool.read").await?;
+    authorize_operation_action(gateway, person, &operation, "pool.read").await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let now = unix_timestamp()?;
     let operation = operation.to_string();
@@ -438,14 +464,24 @@ pub(crate) async fn operation_pools(
     .await
     .map_err(|_| ApiError::internal())?
     .map_err(|_| ApiError::internal())?;
-    Ok(Json(PoolBoard {
+    Ok(PoolBoard {
         accounts: book
             .accounts
             .into_iter()
             .filter_map(|state| board_account(state, &every, &operation, book.now))
             .collect(),
         operation_id: operation,
-    }))
+    })
+}
+
+/// `GET /v1/user/operations/{operation_id}/pools`: needs `pool.read` on the Operation.
+pub(crate) async fn operation_pools(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(operation_id): Path<String>,
+) -> Result<Response, ApiError> {
+    let board = operation_pools_data(&gateway, &headers, operation_id).await?;
+    Ok(answer(&headers, &board))
 }
 
 /// How often the gateway looks at the Registry while it waits.
@@ -461,7 +497,7 @@ pub(crate) async fn read_usage(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, pool, account)): Path<(String, String, String)>,
-) -> Result<(StatusCode, Json<BoardAccount>), ApiError> {
+) -> Result<Response, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     let account = AccountRef::new(pool, account);
@@ -517,7 +553,7 @@ pub(crate) async fn read_usage(
             };
             let entry = board_account(state, &every, &operation.to_string(), unix_timestamp()?)
                 .ok_or_else(|| ApiError::from(GatewayError::NotFound))?;
-            return Ok((status, Json(entry)));
+            return Ok(answer_status(status, &headers, &entry));
         }
         tokio::time::sleep(USAGE_POLL).await;
     }
@@ -681,7 +717,7 @@ pub(crate) async fn add_login_station(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, pool, account)): Path<(String, String, String)>,
-    Json(body): Json<AddStation>,
+    Input(body): Input<AddStation>,
 ) -> Result<StatusCode, ApiError> {
     let station = station_name(body.station)?;
     let (person, operation, account) =

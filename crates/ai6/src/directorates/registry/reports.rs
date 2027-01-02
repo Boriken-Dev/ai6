@@ -1591,8 +1591,18 @@ pub(super) fn order_reports(
 /// Who may read Reports up to which classification: one record per subject, granted by a
 /// person and revocable at once.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct ReportClearance {
     /// `person:ID`, `group:NAME` or `agent:CODENAME`.
     pub subject: String,
