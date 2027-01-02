@@ -12,10 +12,12 @@ use ai6::{
 };
 use ai6_diptel::OperationId;
 use axum::{
-    Json,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
+    response::Response,
 };
+
+use crate::answer::{Input, answer};
 
 use crate::{
     ApiError, Gateway, bearer, known_operations, operation_tree, resolve_user,
@@ -65,7 +67,7 @@ pub(crate) async fn open(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(operation_id): Path<String>,
-) -> Result<Json<OpenLoadouts>, ApiError> {
+) -> Result<Response, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     let resource = crate::tree::operation_resource(operation.as_str());
@@ -77,7 +79,7 @@ pub(crate) async fn open(
     }
     let source = gateway.roster.clone().ok_or_else(ApiError::unavailable)?;
     let operation_id = operation.to_string();
-    let answer = tokio::task::spawn_blocking(move || {
+    let reply = tokio::task::spawn_blocking(move || {
         let lineage = lineage(source.as_ref(), &operation_id)?;
         let loadouts = ai6::open_loadouts(&catalogs(source.as_ref())?, (&operation_id, &lineage));
         Ok::<_, ApiError>(OpenLoadouts {
@@ -87,7 +89,7 @@ pub(crate) async fn open(
     })
     .await
     .map_err(|_| ApiError::internal())??;
-    Ok(Json(answer))
+    Ok(answer(&headers, &reply))
 }
 
 /// Read the same equipment scope used by the record listings.
@@ -98,7 +100,7 @@ async fn reader(gateway: &Gateway, headers: &HeaderMap) -> Result<ai6::Person, A
 pub(crate) async fn list(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-) -> Result<Json<LoadoutsListing>, ApiError> {
+) -> Result<Response, ApiError> {
     let person = reader(&gateway, &headers).await?;
     let source = gateway.roster.clone().ok_or_else(ApiError::unavailable)?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
@@ -125,14 +127,14 @@ pub(crate) async fn list(
     })
     .await
     .map_err(|_| ApiError::internal())??;
-    Ok(Json(listing))
+    Ok(answer(&headers, &listing))
 }
 
 pub(crate) async fn preview(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-    Json(asked): Json<LoadoutPreviewAsk>,
-) -> Result<Json<LoadoutPreview>, ApiError> {
+    Input(asked): Input<LoadoutPreviewAsk>,
+) -> Result<Response, ApiError> {
     let person = reader(&gateway, &headers).await?;
     if !resource_action_allowed(
         &gateway,
@@ -157,7 +159,7 @@ pub(crate) async fn preview(
     let source = gateway.roster.clone().ok_or_else(ApiError::unavailable)?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let now = unix_timestamp()?;
-    let answer = tokio::task::spawn_blocking(move || {
+    let reply = tokio::task::spawn_blocking(move || {
         let snapshot = source
             .load(asked.station.as_deref().unwrap_or_default())
             .map_err(|_| ApiError::unavailable())?;
@@ -194,7 +196,7 @@ pub(crate) async fn preview(
     })
     .await
     .map_err(|_| ApiError::internal())??;
-    Ok(Json(answer))
+    Ok(answer(&headers, &reply))
 }
 
 fn catalog(
