@@ -54,7 +54,10 @@ use ai6::{
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use serde::{Deserialize, Serialize};
+
+use crate::answer::{Input, answer};
 
 use crate::compartments::CompartmentAccess;
 use crate::moneypenny::routes::{Field, Page};
@@ -1788,14 +1791,17 @@ async fn audit_clearance(
 pub(crate) async fn clearances(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-) -> Result<Json<ClearancesReply>, Refused> {
+) -> Result<Response, Refused> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(&gateway, person, M_RESOURCE.to_owned(), CLEARANCE_READ).await?;
     let (settings, clearances) = rules_now(&gateway).await?;
-    Ok(Json(ClearancesReply {
-        classifications: settings.classifications,
-        clearances,
-    }))
+    Ok(answer(
+        &headers,
+        &ClearancesReply {
+            classifications: settings.classifications,
+            clearances,
+        },
+    ))
 }
 
 /// `PUT /v1/reports/clearances/{subject}`: `{"classification"}`, replacing the subject's.
@@ -1803,8 +1809,8 @@ pub(crate) async fn grant(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(subject): Path<String>,
-    Json(grant): Json<Grant>,
-) -> Result<Json<ReportClearance>, Refused> {
+    Input(grant): Input<Grant>,
+) -> Result<Response, Refused> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(
         &gateway,
@@ -1848,7 +1854,7 @@ pub(crate) async fn grant(
             .map_err(|_| Refused::from(ApiError::internal()))
     })
     .await?;
-    Ok(Json(clearance))
+    Ok(answer(&headers, &clearance))
 }
 
 /// `DELETE /v1/reports/clearances/{subject}`: `{"revoked": bool}`; it holds from the next call.
@@ -1856,7 +1862,7 @@ pub(crate) async fn revoke(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(subject): Path<String>,
-) -> Result<Json<RevokedReply>, Refused> {
+) -> Result<Response, Refused> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(
         &gateway,
@@ -1879,7 +1885,7 @@ pub(crate) async fn revoke(
             .map_err(|_| Refused::from(ApiError::internal()))
     })
     .await?;
-    Ok(Json(RevokedReply { revoked }))
+    Ok(answer(&headers, &RevokedReply { revoked }))
 }
 
 #[path = "report_import.rs"]

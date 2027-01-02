@@ -1,6 +1,7 @@
 //! What a person sends to file, revise, assess and reopen a Report and to clear a subject, and
 //! what the gateway answers, each declared once for Universal Exports and `ai6ctl`.
 
+use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 
 use crate::directorates::m::knowledge::{KnowledgeBrief, KnowledgeView};
@@ -183,8 +184,9 @@ pub struct ReopenRequest {
 }
 
 /// The body of a clearance grant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct Grant {
     /// The highest classification the subject reads.
     pub classification: String,
@@ -288,7 +290,7 @@ pub struct SourceStandingReply {
 }
 
 /// Reply for `GET /v1/reports/clearances`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 pub struct ClearancesReply {
     /// The deployment's classifications.
     pub classifications: Vec<String>,
@@ -297,7 +299,7 @@ pub struct ClearancesReply {
 }
 
 /// Reply for `DELETE /v1/reports/clearances/{subject}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 pub struct RevokedReply {
     /// Whether the subject held one.
     pub revoked: bool,
