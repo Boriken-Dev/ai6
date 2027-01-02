@@ -13,9 +13,11 @@ use ai6::{AccountInfo, AccountPut, Accounts, CONFIG_ACCESS, CONFIG_ACCOUNTS, Edi
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
+use axum::response::Response;
 use uuid::Uuid;
 
 use crate::access_admin::{AdminError, live};
+use crate::answer::{Input, answer};
 use crate::{
     ApiError, Gateway, authorize_resource_action, bearer, new_secret, resolve_user, unix_timestamp,
 };
@@ -63,7 +65,7 @@ pub(crate) async fn listed(accounts: Arc<dyn Accounts>) -> Result<Vec<AccountInf
 pub(crate) async fn list(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-) -> Result<Json<Vec<AccountView>>, AdminError> {
+) -> Result<Response, AdminError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(
         &gateway,
@@ -73,15 +75,14 @@ pub(crate) async fn list(
     )
     .await?;
     let accounts = provider(&gateway)?;
-    Ok(Json(
-        listed(accounts)
-            .await?
-            .into_iter()
-            // A personal key's account is managed as a key, by its maker.
-            .filter(|info| !info.name.starts_with(crate::keys::PERSONAL_PREFIX))
-            .map(AccountView::from)
-            .collect(),
-    ))
+    let views: Vec<AccountView> = listed(accounts)
+        .await?
+        .into_iter()
+        // A personal key's account is managed as a key, by its maker.
+        .filter(|info| !info.name.starts_with(crate::keys::PERSONAL_PREFIX))
+        .map(AccountView::from)
+        .collect();
+    Ok(answer(&headers, &views))
 }
 
 /// The account dialogs' schemas, under the permissions needed to submit them.
@@ -180,8 +181,8 @@ pub(crate) async fn put_account(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(name): Path<String>,
-    Json(body): Json<AccountBody>,
-) -> Result<Json<AccountChanged>, AdminError> {
+    Input(body): Input<AccountBody>,
+) -> Result<Response, AdminError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(
         &gateway,
@@ -306,7 +307,7 @@ pub(crate) async fn put_account(
     )
     .await?;
     let account = changed_account(accounts, &name).await?;
-    Ok(Json(AccountChanged { account, secret }))
+    Ok(answer(&headers, &AccountChanged { account, secret }))
 }
 
 /// `POST /v1/user/accounts/{name}/secret`: sets a new password for the account (or takes the
@@ -315,7 +316,7 @@ pub(crate) async fn reset_secret(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(name): Path<String>,
-) -> Result<Json<AccountChanged>, AdminError> {
+) -> Result<Response, AdminError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(
         &gateway,
@@ -374,10 +375,13 @@ pub(crate) async fn reset_secret(
     // devices are known no more.
     gateway.login_guard().forget_devices(&existing.id).await;
     let account = changed_account(accounts, &name).await?;
-    Ok(Json(AccountChanged {
-        account,
-        secret: Some(secret),
-    }))
+    Ok(answer(
+        &headers,
+        &AccountChanged {
+            account,
+            secret: Some(secret),
+        },
+    ))
 }
 
 /// `POST /v1/user/accounts/{name}/unlock`: forgets what was counted against the account from
@@ -389,7 +393,7 @@ pub(crate) async fn unlock(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(name): Path<String>,
-) -> Result<Json<AccountUnlocked>, AdminError> {
+) -> Result<Response, AdminError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(
         &gateway,
@@ -423,7 +427,7 @@ pub(crate) async fn unlock(
             "the counts were not cleared".to_owned(),
         )));
     }
-    Ok(Json(AccountUnlocked { account: name }))
+    Ok(answer(&headers, &AccountUnlocked { account: name }))
 }
 
 /// Whom the directory has under `name`.

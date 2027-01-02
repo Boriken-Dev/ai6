@@ -1,26 +1,29 @@
 //! Operator access policy requests and replies.
 
+use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 
 use crate::{AccountInfo, PinMatch, RoleDef, RuleDef};
 
 /// What an accepted change came to.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 pub struct Changed {
     /// The revision after the change.
     pub revision: String,
 }
 
 /// The whole ordered rule list.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct RulesBody {
     /// The bindings in their evaluation order.
     pub rules: Vec<RuleBody>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 /// A binding written by the operator.
 pub struct RuleBody {
     /// The subject holding the role.
@@ -30,6 +33,7 @@ pub struct RuleBody {
     /// The role name.
     pub role: String,
     #[serde(default = "yes")]
+    #[map(default = yes())]
     /// Whether the binding also reaches children of the scope.
     pub propagate: bool,
 }
@@ -38,23 +42,25 @@ const fn yes() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 /// A replacement for the global delegation cap.
 pub struct DelegableBody {
     /// `null` puts the cap back to the default.
     pub actions: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 /// A replacement for the stored chief list.
 pub struct ChiefBody {
     /// The subjects that hold chief authority.
     pub chief: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 /// The policy's decision for an access check.
 pub struct Checked {
     /// Whether the policy allowed the requested action.
@@ -69,7 +75,7 @@ pub struct Checked {
     /// The role name.
     pub role: Option<String>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 /// One policy role and whether it may be edited.
 pub struct RoleView {
     /// The role's name.
@@ -79,11 +85,12 @@ pub struct RoleView {
     /// Whether the role can be edited or deleted (`chief` cannot).
     pub editable: bool,
     #[serde(flatten)]
+    #[map(flatten)]
     /// The role.
     pub role: RoleDef,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 /// The effective cap on delegation.
 pub struct DelegableView {
     /// The actions it grants.
@@ -94,7 +101,7 @@ pub struct DelegableView {
     pub weakenings: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 /// The subjects who hold chief authority.
 pub struct ChiefView {
     /// The currently stored chief list.
@@ -103,7 +110,7 @@ pub struct ChiefView {
     pub host: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 /// The global access policy as it is currently held.
 pub struct AccessView {
     /// The record's revision.
@@ -126,7 +133,7 @@ pub struct AccessView {
     pub invalid: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 /// A rule that reaches this Operation.
 pub struct Binding {
     /// The subject holding the role.
@@ -140,7 +147,7 @@ pub struct Binding {
     pub scope: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 /// A role another Operation defines.
 pub struct Inherited {
     /// The role.
@@ -151,7 +158,7 @@ pub struct Inherited {
     pub actions: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 /// An Operation's own access policy and the bindings that reach it.
 pub struct OperationView {
     /// The Operation concerned.
@@ -177,7 +184,7 @@ pub struct OperationView {
     pub delegable: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 /// A stored access item that no longer resolves.
 pub struct OrphanView {
     /// The item that cannot be resolved.
@@ -187,7 +194,7 @@ pub struct OrphanView {
 }
 
 /// An account as the routes show it: never with what proves it.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 pub struct AccountView {
     /// The account provider's stable ID.
     pub id: String,
@@ -252,7 +259,7 @@ mod account_view_tests {
 }
 
 /// What a change of an account came to. `secret` is the password made for it, shown once.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 pub struct AccountChanged {
     /// The account after the change.
     pub account: AccountView,
@@ -262,15 +269,16 @@ pub struct AccountChanged {
 }
 
 /// What an administrator's unlock of an account came to.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 pub struct AccountUnlocked {
     /// The account that was unlocked.
     pub account: String,
 }
 
 /// The change a `PUT` asks for; an absent key is left as it is.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct AccountBody {
     /// The groups it belongs to.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -284,7 +292,7 @@ pub struct AccountBody {
 }
 
 /// What an account holds, as the routes show it.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 pub struct PinsView {
     /// The fingerprints held.
     pub pins: Vec<String>,
@@ -295,19 +303,24 @@ pub struct PinsView {
 }
 
 /// A change to an account's pins and explicit map; an absent list changes nothing.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct PinsBody {
     #[serde(default)]
+    #[map(default)]
     /// Fingerprints to add.
     pub add: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     /// Fingerprints to remove.
     pub remove: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     /// Certificate fields to add.
     pub match_add: Vec<PinMatch>,
     #[serde(default)]
+    #[map(default)]
     /// Certificate fields to remove.
     pub match_remove: Vec<PinMatch>,
 }
@@ -351,7 +364,7 @@ pub struct SignInPolicyBody {
 }
 
 /// The result of a sign-in policy change.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToValue, FromValue, Schema)]
 pub struct SignInPolicyChanged {
     /// The new revision.
     pub revision: String,

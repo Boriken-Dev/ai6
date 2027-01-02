@@ -31,6 +31,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::answer::{Input, answer};
 use crate::tree::OperationTree;
 use crate::{
     ApiError, Gateway, authorize_resource_action, bearer, operation_tree, resolve_user,
@@ -547,23 +548,26 @@ fn delegable_view(policy: &AccessPolicy) -> DelegableView {
 pub(crate) async fn read_global_policy(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-) -> Result<Json<AccessView>, AdminError> {
+) -> Result<Response, AdminError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(&gateway, person, CONFIG_ACCESS.to_owned(), "access.read").await?;
     let live = live(&gateway)?;
     let current = read_current(&live).await?;
     let policy = current.policy();
     let (host, stored) = (live.host_chiefs.clone(), policy.chief.clone());
-    Ok(Json(AccessView {
-        revision: token(current.stored.as_ref()),
-        writable: current.writable && live.managed_by.is_none(),
-        managed_by: live.managed_by.clone(),
-        roles: role_views(&policy.roles),
-        delegable: delegable_view(&policy),
-        rules: policy.rules,
-        chief: ChiefView { stored, host },
-        invalid: live.invalid(),
-    }))
+    Ok(answer(
+        &headers,
+        &AccessView {
+            revision: token(current.stored.as_ref()),
+            writable: current.writable && live.managed_by.is_none(),
+            managed_by: live.managed_by.clone(),
+            roles: role_views(&policy.roles),
+            delegable: delegable_view(&policy),
+            rules: policy.rules,
+            chief: ChiefView { stored, host },
+            invalid: live.invalid(),
+        },
+    ))
 }
 
 /// The editing schemas for the global access policy.
@@ -632,7 +636,7 @@ async fn write_global(
     query: WriteQuery,
     action: &'static str,
     mutation: Mutation,
-) -> Result<Json<Changed>, AdminError> {
+) -> Result<Response, AdminError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let live = live(&gateway)?;
     writable(&live)?;
@@ -719,9 +723,12 @@ async fn write_global(
     }
     audit(&gateway, &person, action, None, CONFIG_ACCESS, &target).await?;
     let _ = live.reload();
-    Ok(Json(Changed {
-        revision: token(Some(&definition)),
-    }))
+    Ok(answer(
+        &headers,
+        &Changed {
+            revision: token(Some(&definition)),
+        },
+    ))
 }
 
 /// `PUT /v1/user/access/roles/{role}`: sets one role's actions (and description).
@@ -730,8 +737,8 @@ pub(crate) async fn put_role(
     headers: HeaderMap,
     Query(query): Query<WriteQuery>,
     Path(role): Path<String>,
-    Json(body): Json<RoleDef>,
-) -> Result<Json<Changed>, AdminError> {
+    Input(body): Input<RoleDef>,
+) -> Result<Response, AdminError> {
     checked_name(&gateway, &role)?;
     write_global(
         gateway,
@@ -752,7 +759,7 @@ pub(crate) async fn delete_role(
     headers: HeaderMap,
     Query(query): Query<WriteQuery>,
     Path(role): Path<String>,
-) -> Result<Json<Changed>, AdminError> {
+) -> Result<Response, AdminError> {
     checked_name(&gateway, &role)?;
     write_global(
         gateway,
@@ -788,8 +795,8 @@ pub(crate) async fn put_rules(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(query): Query<WriteQuery>,
-    Json(body): Json<RulesBody>,
-) -> Result<Json<Changed>, AdminError> {
+    Input(body): Input<RulesBody>,
+) -> Result<Response, AdminError> {
     write_global(
         gateway,
         headers,
@@ -816,8 +823,8 @@ pub(crate) async fn put_delegable(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(query): Query<WriteQuery>,
-    Json(body): Json<DelegableBody>,
-) -> Result<Json<Changed>, AdminError> {
+    Input(body): Input<DelegableBody>,
+) -> Result<Response, AdminError> {
     write_global(
         gateway,
         headers,
@@ -836,8 +843,8 @@ pub(crate) async fn put_chief(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(query): Query<WriteQuery>,
-    Json(body): Json<ChiefBody>,
-) -> Result<Json<Changed>, AdminError> {
+    Input(body): Input<ChiefBody>,
+) -> Result<Response, AdminError> {
     write_global(
         gateway,
         headers,
@@ -868,7 +875,7 @@ pub(crate) async fn read_operation_policy(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(operation): Path<String>,
-) -> Result<Json<OperationView>, AdminError> {
+) -> Result<Response, AdminError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let tree = known_operation(&gateway, &operation).await?;
     let resource = crate::tree::operation_resource(&operation);
@@ -965,18 +972,21 @@ pub(crate) async fn read_operation_policy(
             reason: orphan.reason.clone(),
         })
         .collect();
-    Ok(Json(OperationView {
-        operation_id: operation.clone(),
-        revision: token(current.operation_stored.get(&operation)),
-        writable: current.writable && live.managed_by.is_none(),
-        managed_by: live.managed_by.clone(),
-        roles: role_views_operation(&record.roles),
-        rules: record.rules,
-        inherited,
-        orphaned,
-        bindings,
-        delegable: policy.delegable_set().into_iter().collect(),
-    }))
+    Ok(answer(
+        &headers,
+        &OperationView {
+            operation_id: operation.clone(),
+            revision: token(current.operation_stored.get(&operation)),
+            writable: current.writable && live.managed_by.is_none(),
+            managed_by: live.managed_by.clone(),
+            roles: role_views_operation(&record.roles),
+            rules: record.rules,
+            inherited,
+            orphaned,
+            bindings,
+            delegable: policy.delegable_set().into_iter().collect(),
+        },
+    ))
 }
 
 fn role_views_operation(roles: &BTreeMap<String, RoleDef>) -> Vec<RoleView> {
@@ -1002,7 +1012,7 @@ async fn write_operation(
     operation: String,
     action: &'static str,
     mutation: OperationMutation,
-) -> Result<Json<Changed>, AdminError> {
+) -> Result<Response, AdminError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let live = live(&gateway)?;
     writable(&live)?;
@@ -1097,9 +1107,12 @@ async fn write_operation(
     )
     .await?;
     let _ = live.reload();
-    Ok(Json(Changed {
-        revision: token(Some(&definition)),
-    }))
+    Ok(answer(
+        &headers,
+        &Changed {
+            revision: token(Some(&definition)),
+        },
+    ))
 }
 
 /// The tree as the policy sees it.
@@ -1116,8 +1129,8 @@ pub(crate) async fn put_operation_role(
     headers: HeaderMap,
     Query(query): Query<WriteQuery>,
     Path((operation, role)): Path<(String, String)>,
-    Json(body): Json<RoleDef>,
-) -> Result<Json<Changed>, AdminError> {
+    Input(body): Input<RoleDef>,
+) -> Result<Response, AdminError> {
     checked_name(&gateway, &role)?;
     write_operation(
         gateway,
@@ -1139,7 +1152,7 @@ pub(crate) async fn delete_operation_role(
     headers: HeaderMap,
     Query(query): Query<WriteQuery>,
     Path((operation, role)): Path<(String, String)>,
-) -> Result<Json<Changed>, AdminError> {
+) -> Result<Response, AdminError> {
     checked_name(&gateway, &role)?;
     write_operation(
         gateway,
@@ -1177,8 +1190,8 @@ pub(crate) async fn put_operation_rules(
     headers: HeaderMap,
     Query(query): Query<WriteQuery>,
     Path(operation): Path<String>,
-    Json(body): Json<RulesBody>,
-) -> Result<Json<Changed>, AdminError> {
+    Input(body): Input<RulesBody>,
+) -> Result<Response, AdminError> {
     write_operation(
         gateway,
         headers,
@@ -1218,7 +1231,7 @@ pub(crate) async fn check(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(query): Query<CheckQuery>,
-) -> Result<Json<Checked>, AdminError> {
+) -> Result<Response, AdminError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let scope = if query.resource.starts_with("operation:") {
         query.resource.clone()
@@ -1277,17 +1290,20 @@ pub(crate) async fn check(
     let request =
         crate::tree::resource_request(subject_person, &query.action, query.resource, &tree);
     let explained = live.effective().explain(&request).map_err(|_| internal())?;
-    Ok(Json(Checked {
-        allowed: explained.allowed,
-        tier: explained.tier.map(|tier| match tier {
-            TierKind::Chief => "chief".to_owned(),
-            TierKind::Global => "global".to_owned(),
-            TierKind::Operation(id) => format!("operation:{id}"),
-            _ => "unknown".to_owned(),
-        }),
-        rule_index: explained.rule_index,
-        role: explained.role,
-    }))
+    Ok(answer(
+        &headers,
+        &Checked {
+            allowed: explained.allowed,
+            tier: explained.tier.map(|tier| match tier {
+                TierKind::Chief => "chief".to_owned(),
+                TierKind::Global => "global".to_owned(),
+                TierKind::Operation(id) => format!("operation:{id}"),
+                _ => "unknown".to_owned(),
+            }),
+            rule_index: explained.rule_index,
+            role: explained.role,
+        },
+    ))
 }
 
 #[cfg(test)]

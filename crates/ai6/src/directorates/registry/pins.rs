@@ -7,6 +7,7 @@
 
 use std::io;
 
+use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 
 use super::factors::{FactorChange, FactorStore};
@@ -16,8 +17,9 @@ const FAMILY: &str = "pins";
 
 /// A certificate field value that names an account without a pin, such as `san.email` and an
 /// address. Field names are lowercase and values compare without regard to ASCII case.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct PinMatch {
     /// The certificate field, as the matcher's claims name it.
     pub field: String,

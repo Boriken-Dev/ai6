@@ -5,13 +5,14 @@
 
 use ai6::wire::access::{PinsBody, PinsView};
 use ai6::{AccountPins, CONFIG_ACCOUNTS, Editor, PinChange, PinMatch, PinStore};
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
+use axum::response::Response;
 use coqui_access_kit::pins::{PinSet, pin_matches};
 
 use crate::access_admin::{AdminError, live};
 use crate::accounts::{audit, checked_name, chief_guard, listed, provider};
+use crate::answer::{Input, answer};
 use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_user};
 
 fn pins_view(held: AccountPins, max_pins: usize) -> PinsView {
@@ -52,7 +53,7 @@ pub(crate) async fn pins_of(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(name): Path<String>,
-) -> Result<Json<PinsView>, AdminError> {
+) -> Result<Response, AdminError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(
         &gateway,
@@ -67,10 +68,10 @@ pub(crate) async fn pins_of(
         .await
         .map_err(|_| AdminError::Api(ApiError::internal()))?
         .map_err(|_| AdminError::Api(ApiError::unavailable()))?;
-    Ok(Json(pins_view(
-        held,
-        gateway.login_guard().login().max_pins,
-    )))
+    Ok(answer(
+        &headers,
+        &pins_view(held, gateway.login_guard().login().max_pins),
+    ))
 }
 
 /// `POST /v1/user/accounts/{name}/pins`: takes away what `remove` and `match_remove` name, then
@@ -80,8 +81,8 @@ pub(crate) async fn change_pins(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(name): Path<String>,
-    Json(body): Json<PinsBody>,
-) -> Result<Json<PinsView>, AdminError> {
+    Input(body): Input<PinsBody>,
+) -> Result<Response, AdminError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(
         &gateway,
@@ -159,7 +160,7 @@ pub(crate) async fn change_pins(
         .await
         .map_err(|_| AdminError::Api(ApiError::internal()))?;
     match result {
-        Ok(held) => Ok(Json(pins_view(held, max))),
+        Ok(held) => Ok(answer(&headers, &pins_view(held, max))),
         Err(error) if error.kind() == std::io::ErrorKind::QuotaExceeded => {
             audit(
                 &gateway,
