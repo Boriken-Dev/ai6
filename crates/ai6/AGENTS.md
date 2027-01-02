@@ -311,7 +311,7 @@ pub fn choice_in_data(data: &BriefData) -> Option<ReviewChoice>;
 pub fn choice_in_labels(labels: &[String]) -> Option<ReviewChoice>; // review:<name>, review-plan:<name>
 #[non_exhaustive] pub struct PolicyLookup<'a> { pub gate, pub brief: Option<&BriefNaming>, pub role: Option<&ReviewChoice>,
     pub operation: Option<&ReviewChoice>, pub author: Option<&str>, pub policies: &BTreeMap<..> } // new
-#[non_exhaustive] pub struct AppliedPolicy { pub name: Option<String>, pub from: PolicySource, pub weakens: Option<String>, pub ignored: Option<IgnoredNaming> }
+#[non_exhaustive] pub struct AppliedPolicy { pub name: Option<String>, pub from: PolicySource, pub outside_base: Option<String>, pub ignored: Option<IgnoredNaming> }
 pub fn applicable(lookup: &PolicyLookup<'_>) -> Result<AppliedPolicy, ReviewRefusal>;
 #[non_exhaustive] pub struct PanelCandidate { pub id, pub roles, pub models: BTreeSet<String>, pub unavailable: Option<String> } // of, new
 pub fn models_of(agent: &Agent) -> BTreeSet<String>; // a route or Agent naming no model is handler:<id>
@@ -2592,8 +2592,8 @@ impl TimeLimit { pub const UNBOUNDED: Self; pub const fn at(d: Duration) -> Self
     pub const fn get(self) -> Option<Duration>; pub fn allows(self, d: Duration) -> bool;
     pub fn allows_secs(self, s: f64) -> bool; pub fn as_secs_f64(self) -> f64; }   // INFINITY when unbounded
 /// One line per setting in `current` past its value in `default` (both serialized): larger, or
-/// null; a key in `smaller_is_looser` (by name or path) the other way round.
-pub fn looser(prefix: &str, current: &Value, default: &Value, smaller_is_looser: &[&str]) -> Vec<String>;
+/// null; a key in `smaller_is_past` (by name or path) the other way round.
+pub fn past_default(prefix: &str, current: &Value, default: &Value, smaller_is_past: &[&str]) -> Vec<String>;
 ```
 
 Every trait is re-exported at the crate root. The methods are synchronous; async callers run
@@ -2627,7 +2627,7 @@ pub fn tighten(path: &Path) -> io::Result<bool>;     // restrict unless owner-on
 // directory is InvalidInput). `rustix` is a dependency on Unix for the effective user.
 pub fn keep_private(files: impl IntoIterator<Item = PathBuf>) -> Kept;   // tighten each; a file that is not there is no error
 pub struct Kept { pub tightened: Vec<PathBuf>, pub refused: Vec<(PathBuf, String)> }   // non_exhaustive; also `station::private_files::Kept`
-impl Kept { pub fn report(&self) -> Option<String>; pub fn weakenings(&self) -> Vec<SettingsNotice>; }
+impl Kept { pub fn report(&self) -> Option<String>; pub fn notices(&self) -> Vec<SettingsNotice>; }
 
 // Start-up: the Station's own private files (identity.pem, identity.next.pem, identity.switch.pem,
 // sealing.key, sealing.sign in the identity directory; gateway-link-identity and api-token in the state directory).
@@ -6414,7 +6414,7 @@ pub fn read_overlay(root: &Path, limits: &OverlayLimits) -> Result<ReadOverlay, 
 #[non_exhaustive] pub enum OverlayRefusal { InvalidName { list, name }, Unknown { list, name },
     Missing { by, name }, Cycle(Vec<String>), Unpinned(String) }   // Display, Error
 pub struct IssuedOverlay { pub identity: String, pub record: OverlayRecord, pub manifest: Document }
-pub struct IssuedOverlays { pub install_order: Vec<String>, pub overlays: Vec<IssuedOverlay>, pub weakenings: Vec<coqui_aos::NonDefaultSetting> }   // the host's own ids through NonDefaultSetting::host
+pub struct IssuedOverlays { pub install_order: Vec<String>, pub overlays: Vec<IssuedOverlay>, pub non_defaults: Vec<coqui_aos::NonDefaultSetting> }   // the host's own ids through NonDefaultSetting::host
 pub fn issue_overlays(loadout: &[String], operation: &[String],
     records: &BTreeMap<String, OverlayRecord>, manifests: &BTreeMap<String, Document>,
     allow_unpinned: bool) -> Result<IssuedOverlays, OverlayRefusal>;

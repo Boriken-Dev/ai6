@@ -134,10 +134,10 @@ fn apply_with(
              applied from the Run's field stage",
         ));
     }
-    let weakened = loadout
+    let unenforced = loadout
         .check(support, remote_hands)
         .map_err(|reason| refuse(Status::GUATIAO_ERR_UNSUPPORTED, reason))?;
-    for line in weakened {
+    for line in unenforced {
         eprintln!("ai6: warning: Claude Code loadout: {line}");
     }
     let mut servers = McpConfig::default();

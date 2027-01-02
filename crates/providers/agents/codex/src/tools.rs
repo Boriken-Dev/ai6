@@ -79,7 +79,7 @@ pub(crate) struct Checked {
     /// `-c` overrides that switch the features off, to add to the app server's.
     pub(crate) overrides: Vec<String>,
     /// What a `warn` check found, to report.
-    pub(crate) weakening: Option<String>,
+    pub(crate) notice: Option<String>,
 }
 
 /// What `codex features list` printed: the enabled features, and every non-blank line that
@@ -571,7 +571,7 @@ impl Probe<'_> {
                 switched
             }
         };
-        let mut weakenings = read.into_iter().collect::<Vec<_>>();
+        let mut notices = read.into_iter().collect::<Vec<_>>();
         let mut argv = self.command(&["debug", "prompt-input"], &overrides);
         if let Some(model) = self.model {
             let model = serde_json::to_string(model).map_err(internal)?;
@@ -589,11 +589,11 @@ impl Probe<'_> {
         if let Some(found) = judge(offered.as_deref(), nested.as_deref(), allowed, check)
             .map_err(|reason| refuse(Status::GUATIAO_ERR_UNSUPPORTED, reason))?
         {
-            weakenings.push(found);
+            notices.push(found);
         }
         Ok(Checked {
             overrides,
-            weakening: (!weakenings.is_empty()).then(|| weakenings.join("; ")),
+            notice: (!notices.is_empty()).then(|| notices.join("; ")),
         })
     }
 
@@ -813,10 +813,10 @@ mod tests {
             refused.contains("functions.exec, functions.wait"),
             "{refused}"
         );
-        let weakening = judge(Some(&offered), None, allow(&[], false), ToolCheck::Warn)
+        let notice = judge(Some(&offered), None, allow(&[], false), ToolCheck::Warn)
             .unwrap()
             .unwrap();
-        assert!(weakening.contains("functions.exec"), "{weakening}");
+        assert!(notice.contains("functions.exec"), "{notice}");
         assert_eq!(
             judge(Some(&[]), None, allow(&[], false), ToolCheck::Strict),
             Ok(None),
@@ -914,7 +914,7 @@ mod tests {
     }
 
     #[test]
-    fn extra_tools_are_refused_and_named_or_started_as_a_weakening() {
+    fn extra_tools_are_refused_and_named_or_started_with_a_notice() {
         let offered = offered_tools(CODE_MODE.as_bytes(), CSI).unwrap();
         assert!(offered.iter().any(|tool| tool == "mcp__moneypenny.board"));
         let refused = judge(
@@ -932,7 +932,7 @@ mod tests {
             !refused.contains("board"),
             "the server's own tool is allowed"
         );
-        let weakening = judge(
+        let notice = judge(
             Some(&offered),
             None,
             allow(&moneypenny(), false),
@@ -940,7 +940,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert!(weakening.contains("functions.exec"), "{weakening}");
+        assert!(notice.contains("functions.exec"), "{notice}");
     }
 
     /// `codex debug prompt-input` of Codex 0.164.0 on Windows for an assistant with scripts: the

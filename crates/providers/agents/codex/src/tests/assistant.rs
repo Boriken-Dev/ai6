@@ -199,7 +199,7 @@ fn an_assistant_thread_has_only_its_mcp_servers_read_only_on_start_and_resume() 
 }
 
 #[test]
-fn an_assistant_with_scripts_runs_them_in_the_sandbox_profile_as_a_weakening() {
+fn an_assistant_with_scripts_runs_them_in_the_sandbox_profile_with_a_notice() {
     let context = std::env::temp_dir().join(format!("ai6-codex-context-{}.md", std::process::id()));
     std::fs::write(&context, "CONTEXT-FILE-MARKER: her memory\n").unwrap();
     let mut mode = AssistantMode::moneypenny();
@@ -222,11 +222,11 @@ fn an_assistant_with_scripts_runs_them_in_the_sandbox_profile_as_a_weakening() {
     run.close().unwrap();
     let _ = std::fs::remove_file(&context);
     assert_eq!(events[0].kind, "weakened", "{events:?}");
-    let weakening = events[0].text.clone().unwrap();
+    let notice = events[0].text.clone().unwrap();
     assert!(
-        weakening.contains("functions.exec and functions.wait")
-            && weakening.contains("inside Codex's sandbox, not only python3"),
-        "{weakening}"
+        notice.contains("functions.exec and functions.wait")
+            && notice.contains("inside Codex's sandbox, not only python3"),
+        "{notice}"
     );
     let policy = reported_policy(&events);
     assert_eq!(

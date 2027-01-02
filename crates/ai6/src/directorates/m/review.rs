@@ -547,7 +547,7 @@ pub struct AppliedPolicy {
     pub from: PolicySource,
     /// Set when a person or a `00` Agent chose less than the Operation and role ask for: what
     /// they asked for instead. Such a choice is audited.
-    pub weakens: Option<String>,
+    pub outside_base: Option<String>,
     /// A brief's naming that did not take.
     pub ignored: Option<IgnoredNaming>,
 }
@@ -621,7 +621,7 @@ impl<'a> PolicyLookup<'a> {
 /// Which policy applies at a gate: the Mission's, then the role's, then the Operation's.
 ///
 /// What the role and Operation write is the base. A person, or a `00` Agent for a Mission that is
-/// not its own, may name anything in a brief; less than the base is returned as [`weakens`](AppliedPolicy::weakens) for
+/// not its own, may name anything in a brief; less than the base is returned as [`outside_base`](AppliedPolicy::outside_base) for
 /// the Station to audit. Text from outside can only strengthen: a naming that is not at least as
 /// strict as the base ([`ReviewPolicy::at_least_as_strict_as`]) is ignored and said to be.
 ///
@@ -651,7 +651,7 @@ pub fn applicable(lookup: &PolicyLookup<'_>) -> Result<AppliedPolicy, ReviewRefu
     let base_applied = |ignored: Option<IgnoredNaming>| AppliedPolicy {
         name: base.and(base_name).map(str::to_owned),
         from: base_from,
-        weakens: None,
+        outside_base: None,
         ignored,
     };
     let Some((named, authority)) = lookup
@@ -696,7 +696,7 @@ pub fn applicable(lookup: &PolicyLookup<'_>) -> Result<AppliedPolicy, ReviewRefu
     Ok(AppliedPolicy {
         name: wanted.map(|_| named.to_owned()),
         from: PolicySource::Mission,
-        weakens: (!strict_enough).then(|| base_name.unwrap_or(NO_REVIEW).to_owned()),
+        outside_base: (!strict_enough).then(|| base_name.unwrap_or(NO_REVIEW).to_owned()),
         ignored: None,
     })
 }

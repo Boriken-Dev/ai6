@@ -125,9 +125,9 @@ pub(super) fn report(
     operation: Option<&str>,
     delivered: &Delivered,
 ) {
-    for reported in &delivered.weakenings {
-        let id = reported.weakening.id.as_str();
-        let subject = &reported.weakening.subject;
+    for reported in &delivered.non_defaults {
+        let id = reported.setting.id.as_str();
+        let subject = &reported.setting.subject;
         let level = match id {
             "script-not-run"
             | "network-not-enforced"

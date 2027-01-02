@@ -1,6 +1,6 @@
 //! The value types of limits and durations in settings: [`Limit`] (a count or a size that may
 //! be unbounded), [`Seconds`] (a duration) and [`TimeLimit`] (a duration that may be
-//! unbounded), and [`looser`], which states the settings past their defaults as notices.
+//! unbounded), and [`past_default`], which states the settings past their defaults as notices.
 //!
 //! An unbounded value is written `null`, or the string `"none"` in a format with no null
 //! (TOML). A duration is a number of seconds, whole or fractional, finite and not negative.
@@ -360,30 +360,23 @@ impl<'de> Deserialize<'de> for TimeLimit {
 /// dots, with the value and the default.
 ///
 /// A number is past its default when it is larger, and no bound (`null`) is past any number;
-/// for a key named in `smaller_is_looser` (by its own name or its whole path) when it is
+/// for a key named in `smaller_is_past` (by its own name or its whole path) when it is
 /// smaller. Values that are not numbers or `null` are not compared.
-pub fn looser(
+pub fn past_default(
     prefix: &str,
     current: &(impl Serialize + ?Sized),
     default: &(impl Serialize + ?Sized),
-    smaller_is_looser: &[&str],
+    smaller_is_past: &[&str],
 ) -> Vec<SettingsNotice> {
     let (Some(current), Some(default)) = (Setting::of(current), Setting::of(default)) else {
         return Vec::new();
     };
     let mut lines = Vec::new();
-    walk(
-        prefix,
-        "",
-        &current,
-        &default,
-        smaller_is_looser,
-        &mut lines,
-    );
+    walk(prefix, "", &current, &default, smaller_is_past, &mut lines);
     lines
 }
 
-/// What [`looser`] compares of a setting: a table of settings, a number, no bound, or something
+/// What [`past_default`] compares of a setting: a table of settings, a number, no bound, or something
 /// it does not compare.
 enum Setting {
     Table(Vec<(String, Setting)>),
@@ -475,7 +468,7 @@ fn walk(
     key: &str,
     current: &Setting,
     default: &Setting,
-    smaller_is_looser: &[&str],
+    smaller_is_past: &[&str],
     lines: &mut Vec<SettingsNotice>,
 ) {
     match (current, default) {
@@ -487,7 +480,7 @@ fn walk(
                     } else {
                         format!("{path}.{key}")
                     };
-                    walk(&path, key, value, default, smaller_is_looser, lines);
+                    walk(&path, key, value, default, smaller_is_past, lines);
                 }
             }
         }
@@ -501,15 +494,15 @@ fn walk(
             let (Some(value_f), Some(bound_f)) = (value.as_f64(), bound.as_f64()) else {
                 return;
             };
-            let inverted = smaller_is_looser
+            let inverted = smaller_is_past
                 .iter()
                 .any(|name| *name == key || *name == path);
-            let is_looser = if inverted {
+            let is_past = if inverted {
                 value_f < bound_f
             } else {
                 value_f > bound_f
             };
-            if is_looser {
+            if is_past {
                 lines.push(SettingsNotice::non_default(path, value, bound));
             }
         }
@@ -663,19 +656,23 @@ mod tests {
     }
 
     #[test]
-    fn looser_names_each_setting_past_its_default() {
+    fn past_default_names_each_setting_past_its_default() {
         let default = serde_json::json!({"a": {"count": 5, "min": 4, "off": 1}, "b": 2});
         let current = serde_json::json!({"a": {"count": 6, "min": 3, "off": null}, "b": 1});
-        let notices = looser("x", &current, &default, &["min"]);
+        let notices = past_default("x", &current, &default, &["min"]);
+        let rendered = crate::station::settings_status::lines(&notices);
         assert_eq!(
-            crate::station::settings_status::lines(&notices),
+            rendered,
             [
                 "x.a.count = 6 (default: 5)",
                 "x.a.min = 3 (default: 4)",
                 "x.a.off = none (default: 1)",
             ]
         );
-        assert!(looser("x", &default, &default, &[]).is_empty());
+        for line in &rendered {
+            assert_eq!(crate::retired_words::found_in(line), None, "{line}");
+        }
+        assert!(past_default("x", &default, &default, &[]).is_empty());
     }
 
     /// A policy writes a bound as text and ranks a lifted bound above every number.

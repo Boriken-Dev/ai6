@@ -1134,7 +1134,7 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
         home,
     } = opening;
     let scripts = Scripts::of(mode.assistant);
-    let (mut argv, weakening) = prepare(&terminal, &config.executable, cwd, environment, mode)?;
+    let (mut argv, notice) = prepare(&terminal, &config.executable, cwd, environment, mode)?;
     let granted = loadout_overrides
         .iter()
         .any(|setting| setting.starts_with("mcp_servers."));
@@ -1176,7 +1176,7 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
         Arc::clone(&link),
         escalation_refused,
     ));
-    shared.weakened(weakening);
+    shared.report_notice(notice);
 
     let mut settings = session_settings(config);
     if granted {
@@ -1534,8 +1534,8 @@ impl Shared {
 
     /// Reports what a `warn` tool check found, on the Station's log and as the Run's
     /// first event (kind `weakened`).
-    fn weakened(&self, weakening: Option<String>) {
-        if let Some(text) = weakening {
+    fn report_notice(&self, notice: Option<String>) {
+        if let Some(text) = notice {
             eprintln!("ai6: info: {text}");
             self.push(AgentEvent {
                 kind: "weakened".to_owned(),
@@ -2409,7 +2409,7 @@ fn prepare(
         argv.extend(untrusted_project(cwd));
     }
     let scripts = Scripts::of(mode.assistant);
-    let mut weakening = None;
+    let mut notice = None;
     if mode.answer_only || mode.desk {
         let servers = if mode.desk {
             station_servers(environment)
@@ -2444,7 +2444,7 @@ fn prepare(
         }
         .check()?;
         argv.extend(checked.overrides);
-        weakening = checked.weakening;
+        notice = checked.notice;
     }
     if let Some(assistant) = mode.assistant.filter(|_| scripts != Scripts::None) {
         let admitted = format!(
@@ -2457,12 +2457,12 @@ fn prepare(
             },
             assistant.interpreters.join(", ")
         );
-        weakening = Some(match weakening {
+        notice = Some(match notice {
             Some(found) => format!("{admitted}; {found}"),
             None => admitted,
         });
     }
-    Ok((argv, weakening))
+    Ok((argv, notice))
 }
 
 /// The app server of a Mission, with AI6's servers its environment names, their tools approved

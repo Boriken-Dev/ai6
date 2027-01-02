@@ -987,7 +987,7 @@ mod tests {
     }
 
     #[test]
-    fn a_looser_policy_is_reported() {
+    fn a_non_default_policy_is_reported() {
         let identity = Identity::generate().unwrap();
         let mut policy = Policy::modern();
         policy.check_validity = false;

@@ -6179,9 +6179,9 @@ async fn pages_the_network_profiles_and_the_options_change_the_csp() {
     assert!(csp.contains("default-src 'self' data: blob:"), "{csp}");
     assert!(csp.contains("connect-src 'self' data: blob:"), "{csp}");
     // The viewer may only tighten it.
-    let loosened = page_url(&served, &served.operator, &id, Some("open")).await;
+    let open_url = page_url(&served, &served.operator, &id, Some("open")).await;
     let again = plain()
-        .get(format!("{loosened}f/index.html"))
+        .get(format!("{open_url}f/index.html"))
         .header("sec-fetch-dest", "iframe")
         .send()
         .await

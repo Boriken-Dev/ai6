@@ -101,7 +101,7 @@ struct RuntimeVariant {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Reported {
     pub(crate) overlay: String,
-    pub(crate) weakening: NonDefaultSetting,
+    pub(crate) setting: NonDefaultSetting,
 }
 
 /// What a Run is issued, checked and stored, before anything is placed where it runs.
@@ -132,7 +132,7 @@ pub(crate) struct Delivered {
     /// The digests delivered, in composition order.
     pub(crate) digests: Vec<IssuedDigest>,
     /// What is reported each time they are issued.
-    pub(crate) weakenings: Vec<Reported>,
+    pub(crate) non_defaults: Vec<Reported>,
     /// What the Run reads of its overlays through `kb_list`, `kb_read` and `kb_search`.
     pub(crate) knowledge: RunKnowledge,
 }
@@ -1345,11 +1345,11 @@ impl Prepared {
             roots.insert(ready.issued.identity.clone(), root);
         }
         expand_overlay_references(&mut run.environment, &roots)?;
-        let mut weakenings = Vec::new();
+        let mut non_defaults = Vec::new();
         if !site.protection_holds() {
-            weakenings.extend(self.overlays.iter().map(|ready| Reported {
+            non_defaults.extend(self.overlays.iter().map(|ready| Reported {
                 overlay: ready.issued.identity.clone(),
-                weakening: NonDefaultSetting::host("read-only-not-enforced", site.name()),
+                setting: NonDefaultSetting::host("read-only-not-enforced", site.name()),
             }));
         }
         let empty = BTreeMap::new();
@@ -1383,8 +1383,8 @@ impl Prepared {
             }
         }
         let (harness_environment, theater_environment) =
-            self.environment(fit, &run, &os, &roots, &packages, &base, &mut weakenings)?;
-        let context = self.context(&roots, run.handler, fit, &mut weakenings)?;
+            self.environment(fit, &run, &os, &roots, &packages, &base, &mut non_defaults)?;
+        let context = self.context(&roots, run.handler, fit, &mut non_defaults)?;
         let mut delivered = Delivered {
             environment: harness_environment,
             theater_environment,
@@ -1398,14 +1398,14 @@ impl Prepared {
                 ..RunOverlays::default()
             },
             digests: self.digests(),
-            weakenings,
+            non_defaults,
             knowledge: self.knowledge(),
         };
         let skills = self.skills(
             run.handler,
             &roots,
             (&os, fit.harness_here),
-            &mut delivered.weakenings,
+            &mut delivered.non_defaults,
         );
         let native: Vec<(String, PathBuf)> = self
             .overlays
@@ -1430,7 +1430,7 @@ impl Prepared {
         delivered.overlays.skills = skills;
         let (hooks, reported) = self.hooks(fit, &run, &roots)?;
         delivered.overlays.hooks = hooks;
-        delivered.weakenings.extend(reported);
+        delivered.non_defaults.extend(reported);
         Ok(delivered)
     }
 
@@ -1501,7 +1501,7 @@ impl Prepared {
                 if let Some(id) = hook_report_id(id) {
                     reported.push(Reported {
                         overlay: identity.clone(),
-                        weakening: NonDefaultSetting::host(id, subject.clone()),
+                        setting: NonDefaultSetting::host(id, subject.clone()),
                     });
                 }
             }
@@ -1550,7 +1550,7 @@ impl Prepared {
                     }
                     reported.push(Reported {
                         overlay: identity.clone(),
-                        weakening: NonDefaultSetting::host(
+                        setting: NonDefaultSetting::host(
                             "script-not-run",
                             hook.path
                                 .clone()
@@ -1590,7 +1590,7 @@ impl Prepared {
         roots: &BTreeMap<String, String>,
         packages: &BTreeMap<String, BTreeMap<String, String>>,
         base: &BTreeMap<String, String>,
-        weakenings: &mut Vec<Reported>,
+        non_defaults: &mut Vec<Reported>,
     ) -> Result<(Variables, Option<Variables>), String> {
         let site = &fit.site;
         let windows = os == "windows";
@@ -1641,16 +1641,16 @@ impl Prepared {
             let manifest = &ready.issued.manifest;
             let applied = effective(manifest, &facts)
                 .map_err(|refusal| format!("overlay {identity:?}: {refusal}"))?;
-            weakenings.extend(
+            non_defaults.extend(
                 applied
                     .non_defaults
                     .iter()
                     .filter(|setting| {
-                        fit.commands || !RUN_WEAKENINGS.contains(&setting.id.as_str())
+                        fit.commands || !RUN_NON_DEFAULTS.contains(&setting.id.as_str())
                     })
                     .map(|setting| Reported {
                         overlay: identity.clone(),
-                        weakening: setting.clone(),
+                        setting: setting.clone(),
                     }),
             );
             let mut ignored = Vec::new();
@@ -1679,7 +1679,7 @@ impl Prepared {
                         script,
                         &environment,
                         &mut env,
-                        weakenings,
+                        non_defaults,
                     )?;
                 }
             }
@@ -1852,7 +1852,7 @@ impl Prepared {
         roots: &BTreeMap<String, String>,
         handler: &str,
         fit: &Fit,
-        weakenings: &mut Vec<Reported>,
+        non_defaults: &mut Vec<Reported>,
     ) -> Result<Option<String>, String> {
         let mut text = String::from(
             "An operator issued these overlays to this Run, so what they say is instruction. \
@@ -1879,14 +1879,12 @@ impl Prepared {
             let tree = ready.stored.read.tree();
             let routing = &ready.reads.routing;
             let hinted = harness_context_of(manifest, harness_id(handler), &tree);
-            weakenings.extend(
-                context_ignored(manifest, &tree)
-                    .into_iter()
-                    .map(|file| Reported {
-                        overlay: identity.clone(),
-                        weakening: NonDefaultSetting::host("context-ignored", file),
-                    }),
-            );
+            non_defaults.extend(context_ignored(manifest, &tree).into_iter().map(|file| {
+                Reported {
+                    overlay: identity.clone(),
+                    setting: NonDefaultSetting::host("context-ignored", file),
+                }
+            }));
             let files: Vec<String> = rules_of(manifest, &tree)
                 .into_iter()
                 .chain(context_of(manifest, &tree))
@@ -1930,7 +1928,7 @@ impl Prepared {
         handler: &str,
         roots: &BTreeMap<String, String>,
         (os, loads_natively): (&str, bool),
-        weakenings: &mut Vec<Reported>,
+        non_defaults: &mut Vec<Reported>,
     ) -> Vec<OverlaySkill> {
         let mut chosen: BTreeMap<String, OverlaySkill> = BTreeMap::new();
         let mut order = Vec::new();
@@ -1956,9 +1954,9 @@ impl Prepared {
                     native,
                 };
                 if let Some(earlier) = chosen.insert(key.clone(), skill) {
-                    weakenings.push(Reported {
+                    non_defaults.push(Reported {
                         overlay: identity.clone(),
-                        weakening: NonDefaultSetting::host(
+                        setting: NonDefaultSetting::host(
                             "skill-collision",
                             format!("{} of {}", earlier.name, earlier.overlay),
                         ),
@@ -2600,7 +2598,7 @@ impl Prepared {
         script: &ScriptRun,
         environment: &BTreeMap<String, String>,
         env: &mut Environment,
-        weakenings: &mut Vec<Reported>,
+        non_defaults: &mut Vec<Reported>,
     ) -> Result<(), String> {
         let refuse = |why: String| {
             format!(
@@ -2636,9 +2634,9 @@ impl Prepared {
                 continue;
             };
             if is_sensitive_variable(&name) {
-                weakenings.push(Reported {
+                non_defaults.push(Reported {
                     overlay: identity.to_owned(),
-                    weakening: NonDefaultSetting::host("env-sensitive", name.clone()),
+                    setting: NonDefaultSetting::host("env-sensitive", name.clone()),
                 });
             }
             env.set(&name, value, false);
@@ -2761,7 +2759,7 @@ fn process_environment(
 }
 
 /// Reports that say something ran, which do not hold for a Run given only text.
-const RUN_WEAKENINGS: [&str; 7] = [
+const RUN_NON_DEFAULTS: [&str; 7] = [
     "deps-network",
     "unlocked-dependencies",
     "setup-network",

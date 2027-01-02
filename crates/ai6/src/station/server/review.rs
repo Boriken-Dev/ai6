@@ -375,7 +375,7 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
             ],
         );
     }
-    if let Some(weakens) = &applied.weakens {
+    if let Some(base) = &applied.outside_base {
         let by = match mission
             .review_naming
             .as_ref()
@@ -390,7 +390,7 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
         };
         let chosen = applied.name.as_deref().unwrap_or("none");
         tracing::info!(
-            "Mission {mission_id:?}: {by} set its {gate} review from {weakens:?} to \
+            "Mission {mission_id:?}: {by} set its {gate} review from {base:?} to \
              {chosen:?}"
         );
         audit(
@@ -398,7 +398,7 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
             &operation,
             "mission.review.weakened",
             &by,
-            &format!("{mission_id}:{gate}:{weakens}:{chosen}"),
+            &format!("{mission_id}:{gate}:{base}:{chosen}"),
             now,
         );
         record_event(
@@ -408,7 +408,7 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
             "weakened",
             &[
                 (TimelineDetailKey::Gate, ai6_diptel::word_of(&gate)),
-                (TimelineDetailKey::From, text(state, weakens)),
+                (TimelineDetailKey::From, text(state, base)),
                 (TimelineDetailKey::To, text(state, chosen)),
                 (TimelineDetailKey::By, text(state, &by)),
             ],

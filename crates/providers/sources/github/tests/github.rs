@@ -712,7 +712,7 @@ fn review_comments_of_a_wanted_pull_request_are_replies_with_their_place() {
 }
 
 #[test]
-fn the_tokens_own_review_comments_are_skipped_unless_that_is_weakened() {
+fn the_tokens_own_review_comments_are_skipped_unless_included() {
     let reviews = format!(
         "[{}]",
         review_comment(41, 12, "bot", "MEMBER", "2026-10-05T11:00:00Z")

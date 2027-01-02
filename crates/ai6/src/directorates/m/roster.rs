@@ -5216,7 +5216,7 @@ sources = {{ jira = \"GUA\" }}\n",
     const LOCKING_PARENT: &str = "[operation.P]\nlocked = [\"budget.mission_cost_usd\", \"clearance\", \"max_concurrent\"]\nclearance = \"field\"\nmax_concurrent = 4\n[operation.P.budget]\nmission_cost_usd = 5\n";
 
     #[test]
-    fn a_child_that_loosens_a_locked_key_is_refused_naming_the_key_and_both_operations() {
+    fn a_child_past_a_locked_key_is_refused_naming_the_key_and_both_operations() {
         for (child, key, ceiling) in [
             (
                 "[operation.C.budget]\nmission_cost_usd = 9\n",
@@ -5280,7 +5280,7 @@ sources = {{ jira = \"GUA\" }}\n",
         );
     }
 
-    fn loosened(before: &str, after: &str) -> Vec<String> {
+    fn ceiling_changes(before: &str, after: &str) -> Vec<String> {
         locks::ceiling_changes(
             &read_operations(before).unwrap(),
             &read_operations(after).unwrap(),
@@ -5288,7 +5288,7 @@ sources = {{ jira = \"GUA\" }}\n",
     }
 
     #[test]
-    fn each_loosening_of_a_cap_or_a_lock_gives_one_line_naming_the_operation_and_key() {
+    fn each_raised_cap_or_removed_lock_gives_one_line_naming_the_operation_and_key() {
         let capped = "[operation.P]\nlocked = [\"clearance\", \"max_concurrent\", \"budget.mission_cost_usd\"]\nclearance = \"field\"\nmax_concurrent = 4\n[operation.P.subtree]\nmax_concurrent = 2\ncost_usd_per_day = 60\n[operation.P.budget]\nmission_cost_usd = 5\n";
         let cases = [
             (
@@ -5318,7 +5318,7 @@ sources = {{ jira = \"GUA\" }}\n",
             ),
         ];
         for (before, after, expected) in cases {
-            let lines = loosened(before, after);
+            let lines = ceiling_changes(before, after);
             assert_eq!(lines.len(), 1, "{lines:?}");
             assert!(
                 lines[0].contains("\"P\"") && lines[0].contains(expected),
@@ -5331,9 +5331,9 @@ sources = {{ jira = \"GUA\" }}\n",
     #[test]
     fn a_tightened_cap_a_new_lock_a_lower_locked_value_a_move_and_no_change_give_none() {
         let before = "[operation.P]\nlocked = [\"max_concurrent\"]\nmax_concurrent = 4\n[operation.P.subtree]\nmax_concurrent = 5\ncost_usd_per_day = 60\n[operation.C]\nparent = \"P\"\n[operation.R]\n";
-        assert!(loosened(before, before).is_empty());
+        assert!(ceiling_changes(before, before).is_empty());
         let after = "[operation.P]\nlocked = [\"max_concurrent\", \"clearance\"]\nmax_concurrent = 2\n[operation.P.subtree]\nmax_concurrent = 3\ncost_usd_per_day = 10\n[operation.C]\nparent = \"R\"\n[operation.R]\n[operation.N.subtree]\nmax_concurrent = 9\n";
-        assert_eq!(loosened(before, after), Vec::<String>::new());
+        assert_eq!(ceiling_changes(before, after), Vec::<String>::new());
     }
 
     #[test]

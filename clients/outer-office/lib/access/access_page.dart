@@ -391,9 +391,9 @@ class _RolesTab extends StatelessWidget {
               for (final action in view.delegable) Chip(label: Text(action)),
             ],
           ),
-          if (view.weakenings.isNotEmpty)
+          if (view.outsideDefault.isNotEmpty)
             Text(
-              'Delegable by configuration (default: restricted): ${view.weakenings.join(', ')}',
+              'Delegable by configuration (default: restricted): ${view.outsideDefault.join(', ')}',
             ),
           const SizedBox(height: 16),
           Text('Chief', style: Theme.of(context).textTheme.titleSmall),

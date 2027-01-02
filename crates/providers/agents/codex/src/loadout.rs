@@ -62,10 +62,10 @@ pub(crate) fn apply(
              and sandbox profile are applied at field clearance",
         ));
     }
-    let weakened = loadout
+    let unenforced = loadout
         .check(&support(), is_remote_hands(environment))
         .map_err(|reason| refuse(Status::GUATIAO_ERR_UNSUPPORTED, reason))?;
-    for line in weakened {
+    for line in unenforced {
         eprintln!("ai6: warning: Codex loadout: {line}");
     }
     let mut overrides = Vec::new();

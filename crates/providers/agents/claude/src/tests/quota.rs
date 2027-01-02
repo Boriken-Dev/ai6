@@ -354,7 +354,7 @@ fn the_facts_of_a_turn_reach_the_run_as_an_event() {
 }
 
 #[test]
-fn the_hook_plugin_is_off_by_default_and_turning_it_on_is_a_weakening() {
+fn the_hook_plugin_is_off_by_default_and_turning_it_on_is_reported() {
     let handler = |text: &str| ClaudeHandler::try_from(config(text)).unwrap();
     assert!(!ClaudeConfig::default().hook_plugin);
     assert!(handler("").weakenings().unwrap().is_empty());

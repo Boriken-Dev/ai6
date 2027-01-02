@@ -472,7 +472,7 @@ impl Kept {
 
     /// One notice for each file left open to others.
     #[must_use]
-    pub fn weakenings(&self) -> Vec<SettingsNotice> {
+    pub fn notices(&self) -> Vec<SettingsNotice> {
         self.refused
             .iter()
             .map(|(path, why)| {
@@ -533,6 +533,35 @@ mod link_key_tests {
 
 #[cfg(test)]
 mod writer_tests;
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    #[test]
+    fn kept_report_and_notices_hold_no_retired_words() {
+        let kept = Kept {
+            tightened: vec![PathBuf::from("identity.pem")],
+            refused: vec![(PathBuf::from("sealing.key"), "permission denied".to_owned())],
+        };
+        let report = kept.report().expect("tightened file produces a report");
+        let report_line = report.line();
+        assert_eq!(
+            crate::retired_words::found_in(&report_line),
+            None,
+            "{report_line}"
+        );
+        let notices = kept.notices();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].kind, NoticeKind::OpenToOthers);
+        let notice_line = notices[0].line();
+        assert_eq!(
+            crate::retired_words::found_in(&notice_line),
+            None,
+            "{notice_line}"
+        );
+    }
+}
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -663,7 +692,7 @@ mod tests {
         let kept = keep_private([path.clone()]);
         assert!(kept.tightened.is_empty());
         assert_eq!(kept.refused.len(), 1);
-        assert_eq!(kept.weakenings()[0].kind, NoticeKind::OpenToOthers);
+        assert_eq!(kept.notices()[0].kind, NoticeKind::OpenToOthers);
     }
 
     #[test]

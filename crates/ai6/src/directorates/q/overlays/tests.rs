@@ -72,7 +72,7 @@ fn overlays_issue_in_composition_order_with_requires_first_to_install() {
     );
     // (priority, name, identity): python 400, docs and engineering 500 by name, rust 600.
     assert_eq!(order(&issued), ["python", "docs", "engineering", "rust"]);
-    assert!(issued.weakenings.is_empty());
+    assert!(issued.non_defaults.is_empty());
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn an_unpinned_overlay_is_refused_unless_allowed_and_then_reported() {
     );
     let issued = request(true).unwrap();
     assert_eq!(
-        issued.weakenings,
+        issued.non_defaults,
         [NonDefaultSetting::host("unpinned", "docs")]
     );
 }

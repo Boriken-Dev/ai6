@@ -66,7 +66,7 @@ async fn overlays_and_mcp_send_and_print_what_the_fixture_records() {
 const COMPARTMENT: &str = r#"{"id":"orchid","description":"Alpha\u0007","actions":["mission.status","product.read"],
   "min_clearance":"field",
   "limits":{"burst":null,"max_fanout":5,"rate":2.5,"sender_burst":"none"},
-  "weakenings":["limits.rate is looser\u001b"],
+  "weakenings":["limits.rate is outside policy\u001b"],
   "covers":[{"entry":"operation:G","propagate":true},{"entry":"mission:G-1","propagate":false}],
   "read_in":[{"entry":"person:ada","propagate":true},{"entry":"group:ops","propagate":false}],
   "revision":"r1","writable":true}"#;

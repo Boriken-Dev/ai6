@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_cannot_be_made_private_is_a_weakening_and_the_rest_still_are() {
+    fn a_file_that_cannot_be_made_private_is_reported_and_the_rest_still_are() {
         let dir = tempfile::tempdir().unwrap();
         let elsewhere = dir.path().join("elsewhere");
         std::fs::write(&elsewhere, b"key").unwrap();
@@ -169,13 +169,13 @@ mod tests {
             0o644,
             "what the link points at is not touched"
         );
-        let weakenings = kept.weakenings();
-        assert_eq!(weakenings.len(), 1, "{weakenings:?}");
-        assert!(weakenings[0].path.contains(IDENTITY_FILE), "{weakenings:?}");
+        let notices = kept.notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].path.contains(IDENTITY_FILE), "{notices:?}");
         assert_eq!(
-            weakenings[0].kind,
+            notices[0].kind,
             crate::station::settings_status::NoticeKind::OpenToOthers,
-            "{weakenings:?}"
+            "{notices:?}"
         );
     }
 

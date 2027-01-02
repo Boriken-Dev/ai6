@@ -105,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_that_cannot_be_made_private_is_a_weakening_and_the_rest_still_are() {
+    fn a_key_that_cannot_be_made_private_is_reported_and_the_rest_still_are() {
         let root = crate::controls::tests::CaseDir::new();
         let files = files(root.path());
         std::fs::create_dir_all(root.path().join("pages")).unwrap();
@@ -126,13 +126,13 @@ mod tests {
             0o644,
             "what the link names is not touched"
         );
-        let weakenings = kept.weakenings();
-        assert_eq!(weakenings.len(), 1, "{weakenings:?}");
-        assert!(weakenings[0].path.contains("first-key"), "{weakenings:?}");
+        let notices = kept.notices();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].path.contains("first-key"), "{notices:?}");
         assert_eq!(
-            weakenings[0].kind,
+            notices[0].kind,
             ai6::station::settings_status::NoticeKind::OpenToOthers,
-            "{weakenings:?}"
+            "{notices:?}"
         );
     }
 }

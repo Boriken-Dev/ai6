@@ -21,7 +21,7 @@ use crate::directorates::section_00::loadout::{
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Decided {
     pub(super) loadout: RunLoadout,
-    pub(super) weakened: Vec<String>,
+    pub(super) unenforced: Vec<String>,
     /// The granted servers whose attachment the handler cannot report.
     pub(super) unverified: Vec<String>,
 }
@@ -44,14 +44,14 @@ pub(super) fn decide(
     if declared.is_empty() || !clearance_runs_commands(clearance) {
         return Ok(Decided::default());
     }
-    let weakened = match support {
+    let unenforced = match support {
         Some(support) => declared.check(support, remote_hands)?,
         None => Vec::new(),
     };
     let unverified = support.map_or_else(Vec::new, |support| declared.unverified(support));
     Ok(Decided {
         loadout: declared,
-        weakened,
+        unenforced,
         unverified,
     })
 }
@@ -151,7 +151,7 @@ pub(super) fn issue(
             ),
         );
     }
-    for line in &decided.weakened {
+    for line in &decided.unenforced {
         note(
             state,
             mission_id,
@@ -402,7 +402,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(decided.loadout, declared(&[], &[]));
-        assert!(decided.weakened.is_empty());
+        assert!(decided.unenforced.is_empty());
     }
 
     #[test]
@@ -462,11 +462,11 @@ mod tests {
             Some(&support),
         )
         .unwrap();
-        assert_eq!(decided.weakened.len(), 1);
+        assert_eq!(decided.unenforced.len(), 1);
         assert!(
-            decided.weakened[0].contains("delete"),
+            decided.unenforced[0].contains("delete"),
             "{:?}",
-            decided.weakened
+            decided.unenforced
         );
     }
 

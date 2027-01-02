@@ -503,11 +503,11 @@ impl AcpHandler {
             }
             let theater = launch.environment.contains_key(THEATER_SERVED_ENV)
                 || launch.environment.contains_key("AI6_THEATER_MCP_URL");
-            let weakened = launch
+            let unenforced = launch
                 .loadout
                 .check(&loadout_support(), theater)
                 .map_err(|reason| ProviderError::new(Status::GUATIAO_ERR_UNSUPPORTED, &reason))?;
-            for line in weakened {
+            for line in unenforced {
                 eprintln!("ai6: warning: ACP loadout: {line}");
             }
         }

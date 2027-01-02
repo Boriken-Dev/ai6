@@ -327,7 +327,7 @@ impl RunLoadout {
     ) -> Result<Vec<String>, String> {
         const THEATER: &str = "the harness works through a Theater's tools from the Station, so what it \
                                started or ran itself would be the Station's";
-        let mut weakened = Vec::new();
+        let mut unenforced = Vec::new();
         let mut names = Vec::new();
         for server in &self.mcp_servers {
             if RESERVED_SERVERS.contains(&server.name.as_str()) {
@@ -369,7 +369,7 @@ impl RunLoadout {
                         server.deny.join(", ")
                     ));
                 }
-                weakened.push(format!(
+                unenforced.push(format!(
                     "MCP server {:?}: the denied tools ({}) are not kept from the Run: {why}",
                     server.name,
                     server.deny.join(", ")
@@ -401,13 +401,13 @@ impl RunLoadout {
                         sandbox.name
                     ));
                 }
-                weakened.push(format!(
+                unenforced.push(format!(
                     "sandbox {:?}: the {what} is not applied: {why}",
                     sandbox.name
                 ));
             }
         }
-        Ok(weakened)
+        Ok(unenforced)
     }
 }
 

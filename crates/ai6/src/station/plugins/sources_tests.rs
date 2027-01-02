@@ -311,7 +311,7 @@ fn a_publisher_signature_over_the_bundle_is_checked_and_a_changed_file_breaks_it
 }
 
 #[test]
-fn report_loads_an_unpinned_script_library_as_a_weakening_and_off_checks_nothing() {
+fn report_loads_an_unpinned_script_library_with_a_notice_and_off_checks_nothing() {
     let scratch = tempfile::tempdir().unwrap();
     let manifest = js_library(scratch.path());
     let report = PluginPolicy::default()
@@ -1074,14 +1074,14 @@ fn python_libraries_of_different_reach_are_served_at_the_union_and_the_widening_
         accepted("keeper", "python", &["guacara_secrets"]),
         accepted("plain", "python", &[]),
     ];
-    let (groups, weakening) = super::sources::reach_groups("python", &scripts);
+    let (groups, notice) = super::sources::reach_groups("python", &scripts);
     assert_eq!(
         groups.keys().cloned().collect::<Vec<_>>(),
         [vec!["ai6_source".to_owned(), "guacara_secrets".to_owned()]],
         "one interpreter holds every library's host: one scope, the union"
     );
     assert_eq!(manifests_of(&groups), [3]);
-    let weakening = weakening
+    let notice = notice
         .expect("a library reaches more than its pin approves")
         .line();
     for needed in [
@@ -1090,25 +1090,25 @@ fn python_libraries_of_different_reach_are_served_at_the_union_and_the_widening_
         "plain gains ai6_source, guacara_secrets",
         "python libraries = ai6_source, guacara_secrets",
     ] {
-        assert!(weakening.contains(needed), "{needed}: {weakening}");
+        assert!(notice.contains(needed), "{needed}: {notice}");
     }
     // The same reach everywhere widens nothing.
     let alike = [
         accepted("a", "python", &["ai6_source"]),
         accepted("b", "python", &["ai6_source"]),
     ];
-    let (groups, weakening) = super::sources::reach_groups("python", &alike);
+    let (groups, notice) = super::sources::reach_groups("python", &alike);
     assert_eq!(manifests_of(&groups), [2]);
-    assert_eq!(weakening, None);
+    assert_eq!(notice, None);
     // A type whose interpreters are one per library keeps each library's own reach.
     let scripts = [
         accepted("a", "js", &["ai6_source"]),
         accepted("b", "js", &["guacara_secrets"]),
         accepted("c", "python", &["ai6_source"]),
     ];
-    let (groups, weakening) = super::sources::reach_groups("js", &scripts);
+    let (groups, notice) = super::sources::reach_groups("js", &scripts);
     assert_eq!(groups.len(), 2, "{groups:?}");
-    assert_eq!(weakening, None);
+    assert_eq!(notice, None);
 }
 
 /// A source file `name` of type `serves` in a directory under `dir`, holding `bytes`.
@@ -1973,7 +1973,7 @@ fn the_kind_descriptions_go_under_the_work_directory_and_only_this_account_may_c
 }
 
 /// The notices a scan of `dir` reports with no check.
-fn weakened_by(dir: &Path) -> Vec<String> {
+fn notices_from(dir: &Path) -> Vec<String> {
     let mut summary = PluginScanSummary::default();
     let accepted =
         super::sources::unchecked(&paths_of(dir), &BundleLimits::default(), &mut summary);
@@ -1986,7 +1986,7 @@ fn weakened_by(dir: &Path) -> Vec<String> {
 }
 
 #[test]
-fn a_python_or_lua_account_provider_is_a_weakening_and_a_sandboxed_one_is_not() {
+fn a_python_or_lua_account_provider_is_reported_and_a_sandboxed_one_is_not() {
     let scripts = [
         ("python", "echo_account", "echo_account.py", "x = 1"),
         ("lua", "echo_account", "echo_account.lua", "return {}"),
@@ -2001,18 +2001,18 @@ fn a_python_or_lua_account_provider_is_a_weakening_and_a_sandboxed_one_is_not() 
             ),
             &[(file, code), ("ai6.kinds.json", "{}")],
         );
-        let weakened = weakened_by(scratch.path());
-        assert_eq!(weakened.len(), 1, "{serves}: {weakened:?}");
+        let notices = notices_from(scratch.path());
+        assert_eq!(notices.len(), 1, "{serves}: {notices:?}");
         assert!(
-            weakened[0].contains(&format!("= {serves}:"))
-                && weakened[0].contains("runs with the Station's privileges"),
-            "{weakened:?}"
+            notices[0].contains(&format!("= {serves}:"))
+                && notices[0].contains("runs with the Station's privileges"),
+            "{notices:?}"
         );
     }
     let scratch = tempfile::tempdir().unwrap();
     account_js_library(scratch.path(), "ai6_account_provider");
     assert_eq!(
-        weakened_by(scratch.path()),
+        notices_from(scratch.path()),
         Vec::<String>::new(),
         "js runs in a sandbox"
     );
@@ -2020,7 +2020,7 @@ fn a_python_or_lua_account_provider_is_a_weakening_and_a_sandboxed_one_is_not() 
     let scratch = tempfile::tempdir().unwrap();
     py_library(scratch.path());
     assert!(
-        weakened_by(scratch.path())
+        notices_from(scratch.path())
             .iter()
             .all(|line| !line.contains("privileges")),
     );

@@ -72,7 +72,7 @@ pub(crate) fn to_json<T: ToValue>(value: &T) -> Option<serde_json::Value> {
     serde_json::to_value(Serializable::from(&value)).ok()
 }
 
-/// `value` as the settings [`crate::bounds::looser`] compares: the record as it is written, less
+/// `value` as the settings [`crate::bounds::past_default`] compares: the record as it is written, less
 /// the keys `skip` names.
 #[cfg(feature = "daemon")]
 pub(crate) fn settings_of<T: ToValue>(

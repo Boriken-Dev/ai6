@@ -1947,7 +1947,7 @@ mod tests {
                 .status(),
             StatusCode::NO_CONTENT
         );
-        let loosened: serde_json::Value = client
+        let updated: serde_json::Value = client
             .get(format!("{base}/v1/user/stations/worker/settings"))
             .bearer_auth(&operator_token)
             .send()
@@ -1958,9 +1958,9 @@ mod tests {
             .unwrap();
         assert_eq!(
             (
-                &loosened["max_concurrent_missions"],
-                &loosened["min_free_memory_mb"],
-                &loosened["max_cpu_percent"]
+                &updated["max_concurrent_missions"],
+                &updated["min_free_memory_mb"],
+                &updated["max_cpu_percent"]
             ),
             (
                 &serde_json::json!(6),

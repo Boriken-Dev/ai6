@@ -43,7 +43,7 @@ fn agent_settings(toml_text: &str) -> ai6::ChosenSettings {
 }
 
 #[test]
-fn an_agents_settings_reach_the_built_library_and_its_weakenings_come_back() {
+fn an_agents_settings_reach_the_built_library_and_its_notices_come_back() {
     let plugins = plugins();
     let built = plugins
         .handler_from_settings(

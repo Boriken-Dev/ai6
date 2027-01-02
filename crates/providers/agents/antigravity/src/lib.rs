@@ -647,14 +647,14 @@ impl AntigravityHandler {
                     "a Run that reads and answers takes no loadout",
                 ));
             }
-            let weakened = launch
+            let unenforced = launch
                 .loadout
                 .check(
                     &loadout_support(),
                     has_endpoint(launch.environment, "AI6_THEATER_MCP"),
                 )
                 .map_err(|reason| refuse(Status::GUATIAO_ERR_UNSUPPORTED, reason))?;
-            for line in weakened {
+            for line in unenforced {
                 eprintln!("ai6: warning: Antigravity CLI loadout: {line}");
             }
         }

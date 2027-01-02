@@ -111,8 +111,8 @@ fn print_compartment(view: &CompartmentView) {
     for (name, bound) in view.limits.iter().flat_map(StoredLimits::iter) {
         println!("limit\t{}\t{}", name.as_str(), plain(&json(bound)));
     }
-    for weakening in &view.weakenings {
-        println!("differs from default\t{}", plain(weakening));
+    for difference in &view.weakenings {
+        println!("differs from default\t{}", plain(difference));
     }
     for cover in entries(&view.covers) {
         println!("cover\t{cover}");

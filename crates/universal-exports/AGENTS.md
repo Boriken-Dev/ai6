@@ -250,7 +250,7 @@ and its PEM text.
 
 `KeyFiles::new().file(path)` names the key files the gateway keeps in the `file` provider (`[unex] relay_key` and the
 files the key references name); `keep_private()` takes every access but the owner's off those that have
-more (`ai6::private_file::Kept`: `tightened`, `refused`, `report()`, `weakenings()`). The
+more (`ai6::private_file::Kept`: `tightened`, `refused`, `report()`, `notices()`). The
 `universal-exports` command calls it before it opens a key, prints `universal-exports: info: private
 files = ...: made readable by their owner alone` when it changed any, and reports a file it
 could not restrict as a warning and a `key-file` degradation while it keeps running.

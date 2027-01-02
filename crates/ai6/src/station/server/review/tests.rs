@@ -651,14 +651,18 @@ async fn a_label_cannot_turn_a_review_off_and_a_person_can_with_an_audit() {
     person.provenance = Some(provenance);
     state.intake.submit_brief(&person).unwrap();
     done(&state, "rv-person").await;
-    assert_eq!(status(&state, "rv-person"), None, "a person may weaken it");
+    assert_eq!(
+        status(&state, "rv-person"),
+        None,
+        "a person may choose less review"
+    );
     let audited = state
         .intake
         .audit_records()
         .unwrap()
         .into_iter()
         .find(|record| record.action == "mission.review.weakened")
-        .expect("the weakening is audited");
+        .expect("the choice outside the base policy is audited");
     assert_eq!(audited.actor, "operator-1");
     assert!(audited.target.starts_with("rv-person:output:one:none"));
     stop(&state);

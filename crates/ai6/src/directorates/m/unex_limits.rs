@@ -2139,7 +2139,7 @@ mod tests {
     }
 
     #[test]
-    fn secret_prompt_limits_are_strict_by_default_refuse_zero_and_report_longer_as_looser() {
+    fn secret_prompt_limits_are_strict_by_default_refuse_zero_and_report_longer() {
         let read = crate::directorates::m::records::from_toml::<UnexRecord>;
         let strict = UnexLimits::default();
         assert_eq!(
@@ -2218,7 +2218,7 @@ mod tests {
     }
 
     #[test]
-    fn device_nonces_per_person_default_to_eight_refuse_zero_and_report_more_as_looser() {
+    fn device_nonces_per_person_default_to_eight_refuse_zero_and_report_more() {
         let read = crate::directorates::m::records::from_toml::<UnexRecord>;
         let strict = UnexLimits::default();
         assert_eq!(strict.secret_prompts.nonces_per_person, Limit::at(8));
@@ -2247,7 +2247,7 @@ mod tests {
     }
 
     #[test]
-    fn the_largest_prompt_answer_is_80_kib_zero_is_refused_and_more_is_looser() {
+    fn the_largest_prompt_answer_is_80_kib_zero_is_refused_and_more_is_reported() {
         let read = crate::directorates::m::records::from_toml::<UnexRecord>;
         let strict = UnexLimits::default();
         assert_eq!(strict.secret_prompts.message_bytes, Limit::at(80 * KIB));

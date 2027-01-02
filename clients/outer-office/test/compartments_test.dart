@@ -122,7 +122,7 @@ void main() {
     expect(find.text('operation:G'), findsOneWidget);
     expect(find.text('group:release'), findsOneWidget);
     expect(
-      find.byKey(const Key('compartment-weakening-KESTREL')),
+      find.byKey(const Key('compartment-outside-policy-KESTREL')),
       findsOneWidget,
     );
     expect(
@@ -143,7 +143,7 @@ void main() {
       ),
     );
     expect(
-      find.byKey(const Key('compartment-weakening-KESTREL')),
+      find.byKey(const Key('compartment-outside-policy-KESTREL')),
       findsNothing,
     );
   });

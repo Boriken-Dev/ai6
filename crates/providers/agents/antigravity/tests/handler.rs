@@ -883,7 +883,7 @@ fn a_resume_at_desk_of_a_field_conversation_denies_commands_by_rule() {
 }
 
 #[test]
-fn allowed_tools_can_lift_desk_as_a_reported_weakening() {
+fn allowed_tools_can_lift_desk_as_a_reported_setting() {
     let built = handler("allowed_tools = [\"command(git status)\", \"search_web\"]\n");
     assert_eq!(
         ai6::station::settings_status::lines(&built.weakenings().unwrap()),

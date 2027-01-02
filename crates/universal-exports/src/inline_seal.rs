@@ -3028,7 +3028,7 @@ mod tests {
     /// Another writer applies the same change between this apply reading what it changes and storing it: the store
     /// step is not asked again, so the pool is not stored with its credential in it.
     #[tokio::test]
-    async fn a_loosening_applied_by_another_writer_in_between_still_stores_no_plaintext() {
+    async fn a_policy_change_applied_by_another_writer_in_between_still_stores_no_plaintext() {
         let rig = rig(true).await;
         let unex = json!({"secret_fields": ["bind_password"],
             "directory_config": {"url": "ldaps://dc", "bind_password": LATER}});

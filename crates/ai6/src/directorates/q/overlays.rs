@@ -384,7 +384,7 @@ pub struct IssuedOverlays {
     /// one wins a conflict.
     pub overlays: Vec<IssuedOverlay>,
     /// What is reported each time they are issued: `unpinned` for each overlay with no pin.
-    pub weakenings: Vec<NonDefaultSetting>,
+    pub non_defaults: Vec<NonDefaultSetting>,
 }
 
 fn identities(
@@ -456,7 +456,7 @@ pub fn issue_overlays(
                 return Err(OverlayRefusal::Unpinned(identity));
             }
             issued
-                .weakenings
+                .non_defaults
                 .push(NonDefaultSetting::host("unpinned", identity.clone()));
         }
         issued.overlays.push(IssuedOverlay {

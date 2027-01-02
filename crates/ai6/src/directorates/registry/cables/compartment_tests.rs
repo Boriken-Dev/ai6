@@ -204,7 +204,7 @@ fn a_compartment_cable_can_be_narrowed_to_one_operation_and_never_reaches_its_ow
 }
 
 #[test]
-fn a_station_granted_unicast_across_an_operation_needs_a_compartment_unless_weakened() {
+fn a_station_granted_unicast_across_an_operation_needs_a_compartment_unless_station_grants() {
     let dir = tempfile::tempdir().unwrap();
     let registry = Arc::new(FileRegistry::open(dir.path()));
     let (strict, _) = relay(&registry, station_grants(), &answers(Vec::new()));
@@ -240,12 +240,14 @@ fn a_station_granted_unicast_across_an_operation_needs_a_compartment_unless_weak
     assert_eq!(crossing.operation, "B");
     assert_eq!(crossing.compartment.as_deref(), Some("K"));
 
-    let (weak, log) = relay(&registry, station_grants(), &answers(Vec::new()));
-    let weak = weak
+    let (station_granted, log) = relay(&registry, station_grants(), &answers(Vec::new()));
+    let station_granted = station_granted
         .into_builder()
         .cross_operation(CrossOperation::StationGrants)
         .build();
-    let delivered = weak.send(&sender, send(to_agent("c1"), "weak")).unwrap();
+    let delivered = station_granted
+        .send(&sender, send(to_agent("c1"), "crossed-by-grant"))
+        .unwrap();
     assert_eq!(recipients(&delivered), ["c1"]);
     let written = log.lock().unwrap().clone();
     assert_eq!(written[0].crossing.as_ref().unwrap().compartment, None);
@@ -547,12 +549,15 @@ fn a_discover_grant_shows_no_other_operation_without_a_compartment() {
     let (relay, _) = relay(&registry, policy, &answers(Vec::new()));
     let peers = relay.discover(&principal("a1", "A", "s-a1")).unwrap();
     assert!(peers.is_empty(), "{peers:?}");
-    let weak = relay
+    let station_granted = relay
         .into_builder()
         .cross_operation(CrossOperation::StationGrants)
         .build();
     assert_eq!(
-        weak.discover(&principal("a1", "A", "s-a1")).unwrap().len(),
+        station_granted
+            .discover(&principal("a1", "A", "s-a1"))
+            .unwrap()
+            .len(),
         3
     );
 }

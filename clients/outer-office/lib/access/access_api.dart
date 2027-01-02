@@ -114,7 +114,7 @@ class AccessView {
     this.managedBy,
     this.invalid,
     this.delegableIsDefault = true,
-    this.weakenings = const [],
+    this.outsideDefault = const [],
     this.chiefStored = const [],
     this.chiefHost = const [],
     this.orphaned = const [],
@@ -131,7 +131,7 @@ class AccessView {
   final bool delegableIsDefault;
 
   /// What the cap allows that the default withholds.
-  final List<String> weakenings;
+  final List<String> outsideDefault;
   final List<String> chiefStored;
 
   /// From `ai6.cfg`: always chief, never changed here.
@@ -166,7 +166,7 @@ class AccessView {
       delegableIsDefault: cap is Map<String, dynamic>
           ? cap['default'] as bool? ?? true
           : true,
-      weakenings: cap is Map<String, dynamic>
+      outsideDefault: cap is Map<String, dynamic>
           ? (cap['weakenings'] as List<dynamic>? ?? const []).cast<String>()
           : const [],
       chiefStored: ((json['chief'] as Map?)?['stored'] as List<dynamic>? ?? [])

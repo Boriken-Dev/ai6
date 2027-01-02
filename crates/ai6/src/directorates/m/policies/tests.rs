@@ -1485,7 +1485,7 @@ fn the_default_policy_holds_exactly_the_rules_the_table_lists() {
 /// Rules of `default.toml` no value can trip: a bound whose default is no bound, which "at least
 /// no bound" holds whatever is set, since no value ranks below no bound. They are kept so the policy
 /// says what it asks of each setting, and the test below holds each to being exactly that.
-const NOTHING_LOOSER: [(&str, &str); 5] = [
+const NOTHING_BELOW: [(&str, &str); 5] = [
     ("assistant", "limits.conversation_cost_micro_usd"),
     ("assistant", "limits.turn_cost_micro_usd"),
     ("registry", "limits.reports.keep_closed"),
@@ -1515,7 +1515,7 @@ fn every_rule_of_the_default_policy_is_tripped_by_a_fixture_and_reads_as_it_judg
     a_keeper_not_posted_to_its_operation_alone_is_reported_and_one_that_is_is_not();
     let tripped = super::TRIPPED.with(|set| set.borrow().clone());
     let shipped = Install::shipped().unwrap().policy(DEFAULT_POLICY).unwrap();
-    for (section, key) in NOTHING_LOOSER {
+    for (section, key) in NOTHING_BELOW {
         let rule = &shipped.rules[section][key];
         assert_eq!(
             (rule.expect, rule.value.as_deref()),
@@ -1532,7 +1532,7 @@ fn every_rule_of_the_default_policy_is_tripped_by_a_fixture_and_reads_as_it_judg
     for (section, keys) in &shipped.rules {
         for key in keys.keys() {
             let path: KeyPath = key.parse().unwrap();
-            if NOTHING_LOOSER.contains(&(section.as_str(), key.as_str())) {
+            if NOTHING_BELOW.contains(&(section.as_str(), key.as_str())) {
                 continue;
             }
             let Some(finding) = tripped.get(&(section.clone(), path.to_string())) else {

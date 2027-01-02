@@ -422,8 +422,8 @@ denied_tools = [\"Bash(rm *)\"]
 }
 
 #[test]
-fn only_a_rule_beyond_the_default_list_weakens_a_run() {
-    let weakenings = |text: &str| {
+fn only_a_rule_beyond_the_default_list_is_reported() {
+    let notices = |text: &str| {
         lines(
             &ClaudeHandler::try_from(config(text))
                 .unwrap()
@@ -431,21 +431,21 @@ fn only_a_rule_beyond_the_default_list_weakens_a_run() {
                 .unwrap(),
         )
     };
-    assert!(weakenings("").is_empty());
-    assert!(weakenings("denied_tools = [\"Bash\", \"Read\"]").is_empty());
+    assert!(notices("").is_empty());
+    assert!(notices("denied_tools = [\"Bash\", \"Read\"]").is_empty());
     assert_eq!(
-        weakenings("allowed_tools = [\"Read\", \"Edit(/**)\"]"),
+        notices("allowed_tools = [\"Read\", \"Edit(/**)\"]"),
         [
             "allowed_tools = Read (default: []): adds it to what its desk Runs may call: it lifts the working-directory rooting of their reads"
         ],
         "a bare Read undoes the rooting a desk Run's reads have"
     );
     assert!(
-        weakenings("allowed_tools = [\"WebFetch\"]\ndenied_tools = [\"WebFetch\"]").is_empty(),
+        notices("allowed_tools = [\"WebFetch\"]\ndenied_tools = [\"WebFetch\"]").is_empty(),
         "a deny rule beats the allow rule"
     );
     assert_eq!(
-        weakenings("allowed_tools = [\"Write\"]").len(),
+        notices("allowed_tools = [\"Write\"]").len(),
         1,
         "a bare Write reaches outside the working directory"
     );
@@ -559,7 +559,7 @@ fn a_runs_tools_follow_its_clearance_on_start_and_resume() {
 }
 
 #[test]
-fn a_desk_run_is_given_a_command_tool_only_by_a_rule_reported_as_a_weakening() {
+fn a_desk_run_is_given_a_command_tool_only_by_a_reported_rule() {
     let settings = "allowed_tools = [\"Bash(git status)\"]\n";
     let flags = flags_at("desk", settings);
     assert_eq!(
@@ -572,7 +572,7 @@ fn a_desk_run_is_given_a_command_tool_only_by_a_rule_reported_as_a_weakening() {
         "the tool it names, and no other"
     );
     assert_eq!(flags[1], flags[0]);
-    let weakenings = |text: &str| {
+    let notices = |text: &str| {
         lines(
             &ClaudeHandler::try_from(config(text))
                 .unwrap()
@@ -581,21 +581,21 @@ fn a_desk_run_is_given_a_command_tool_only_by_a_rule_reported_as_a_weakening() {
         )
     };
     assert_eq!(
-        weakenings(settings),
+        notices(settings),
         ["allowed_tools = Bash(git status) (default: []): adds it to what its desk Runs may call"]
     );
     assert_eq!(
-        weakenings("allowed_tools = [\"PowerShell\"]"),
+        notices("allowed_tools = [\"PowerShell\"]"),
         ["allowed_tools = PowerShell (default: []): adds it to what its desk Runs may call"]
     );
     assert_eq!(
-        weakenings("allowed_tools = [\"mcp__ai6-theater__exec\"]"),
+        notices("allowed_tools = [\"mcp__ai6-theater__exec\"]"),
         [
             "allowed_tools = mcp__ai6-theater__exec (default: []): adds it to what its desk Runs may call"
         ]
     );
     assert!(
-        weakenings("allowed_tools = [\"Bash\"]\ndenied_tools = [\"Bash\"]").is_empty(),
+        notices("allowed_tools = [\"Bash\"]\ndenied_tools = [\"Bash\"]").is_empty(),
         "a deny rule beats the allow rule"
     );
 }

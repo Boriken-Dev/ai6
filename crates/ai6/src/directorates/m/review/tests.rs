@@ -568,10 +568,10 @@ fn a_gate_a_choice_leaves_out_is_taken_from_the_next() {
 }
 
 #[test]
-fn a_label_cannot_turn_a_review_off_or_weaken_it() {
+fn a_label_cannot_turn_a_review_off_or_choose_less() {
     let operation = choice("two");
-    for weaker in [NO_REVIEW, "one"] {
-        let naming = named(weaker, BriefAuthority::Outside);
+    for less in [NO_REVIEW, "one"] {
+        let naming = named(less, BriefAuthority::Outside);
         let applied = lookup(Case {
             brief: Some(&naming),
             role: None,
@@ -579,11 +579,11 @@ fn a_label_cannot_turn_a_review_off_or_weaken_it() {
             author: None,
         })
         .unwrap();
-        assert_eq!(applied.name.as_deref(), Some("two"), "{weaker}");
+        assert_eq!(applied.name.as_deref(), Some("two"), "{less}");
         assert_eq!(applied.from, PolicySource::Operation);
-        assert_eq!(applied.weakens, None);
+        assert_eq!(applied.outside_base, None);
         let ignored = applied.ignored.expect("said to be ignored");
-        assert_eq!(ignored.named, weaker);
+        assert_eq!(ignored.named, less);
         assert!(ignored.why.contains("only strengthen"), "{}", ignored.why);
     }
 }
@@ -601,7 +601,7 @@ fn a_label_can_strengthen() {
     .unwrap();
     assert_eq!(applied.name.as_deref(), Some("two-stricter"));
     assert_eq!(applied.from, PolicySource::Mission);
-    assert_eq!(applied.weakens, None);
+    assert_eq!(applied.outside_base, None);
 
     let naming = named("one", BriefAuthority::Outside);
     let applied = lookup(Case {
@@ -630,7 +630,7 @@ fn a_label_naming_a_policy_that_does_not_exist_stops_nothing() {
 }
 
 #[test]
-fn a_person_may_weaken_and_it_is_said_to_be_a_weakening() {
+fn a_person_may_choose_less_and_it_is_reported_outside_base() {
     let operation = choice("two");
     let naming = named(NO_REVIEW, BriefAuthority::Person);
     let applied = lookup(Case {
@@ -641,7 +641,7 @@ fn a_person_may_weaken_and_it_is_said_to_be_a_weakening() {
     })
     .unwrap();
     assert_eq!(applied.name, None);
-    assert_eq!(applied.weakens.as_deref(), Some("two"));
+    assert_eq!(applied.outside_base.as_deref(), Some("two"));
     assert_eq!(applied.from, PolicySource::Mission);
 
     let naming = named("one", BriefAuthority::Person);
@@ -653,11 +653,11 @@ fn a_person_may_weaken_and_it_is_said_to_be_a_weakening() {
     })
     .unwrap();
     assert_eq!(applied.name.as_deref(), Some("one"));
-    assert_eq!(applied.weakens.as_deref(), Some("two"));
+    assert_eq!(applied.outside_base.as_deref(), Some("two"));
 }
 
 #[test]
-fn a_person_strengthening_is_no_weakening() {
+fn a_person_choosing_more_is_not_outside_base() {
     let operation = choice("two");
     let naming = named("two-stricter", BriefAuthority::Person);
     let applied = lookup(Case {
@@ -667,11 +667,11 @@ fn a_person_strengthening_is_no_weakening() {
         author: None,
     })
     .unwrap();
-    assert_eq!(applied.weakens, None);
+    assert_eq!(applied.outside_base, None);
 }
 
 #[test]
-fn a_zero_zero_agent_may_weaken_another_agents_mission_but_not_its_own() {
+fn a_zero_zero_agent_may_choose_less_for_another_agents_mission_but_not_its_own() {
     let operation = choice("two");
     let naming = named(NO_REVIEW, BriefAuthority::ZeroZero("007".to_owned()));
     let other = lookup(Case {
@@ -682,7 +682,7 @@ fn a_zero_zero_agent_may_weaken_another_agents_mission_but_not_its_own() {
     })
     .unwrap();
     assert_eq!(other.name, None);
-    assert_eq!(other.weakens.as_deref(), Some("two"));
+    assert_eq!(other.outside_base.as_deref(), Some("two"));
 
     let own = lookup(Case {
         brief: Some(&naming),
@@ -754,23 +754,23 @@ fn strictness_compares_every_setting_that_can_let_more_through() {
         ])
     };
     assert!(base.at_least_as_strict_as(&base));
-    let weaker = |change: &dyn Fn(&mut ReviewPolicy), why: &str| {
+    let less_strict = |change: &dyn Fn(&mut ReviewPolicy), why: &str| {
         let mut changed = base.clone();
         change(&mut changed);
         assert!(!changed.at_least_as_strict_as(&base), "{why}");
     };
-    weaker(&|p| p.pass_at = 0.4, "a lower share");
-    weaker(&|p| p.distinct_models = 1, "fewer models");
-    weaker(&|p| p.rounds = 3, "more chances to pass");
-    weaker(&|p| p.redo_limit = 3, "more redos before a person");
-    weaker(&|p| p.max_turns = None, "no budget");
-    weaker(&|p| p.max_turns = Some(11), "a larger budget");
-    weaker(&|p| p.max_tokens = None, "no token budget");
-    weaker(&|p| p.panel.remove(1).veto = false, "a seat removed");
-    weaker(&|p| p.panel[0].veto = false, "a veto removed");
-    weaker(&|p| p.panel[0].weight = 1, "a seat's weight changed");
-    weaker(&|p| p.panel[1].weight = 50, "a seat grown past the others");
-    weaker(
+    less_strict(&|p| p.pass_at = 0.4, "a lower share");
+    less_strict(&|p| p.distinct_models = 1, "fewer models");
+    less_strict(&|p| p.rounds = 3, "more chances to pass");
+    less_strict(&|p| p.redo_limit = 3, "more redos before a person");
+    less_strict(&|p| p.max_turns = None, "no budget");
+    less_strict(&|p| p.max_turns = Some(11), "a larger budget");
+    less_strict(&|p| p.max_tokens = None, "no token budget");
+    less_strict(&|p| p.panel.remove(1).veto = false, "a seat removed");
+    less_strict(&|p| p.panel[0].veto = false, "a veto removed");
+    less_strict(&|p| p.panel[0].weight = 1, "a seat's weight changed");
+    less_strict(&|p| p.panel[1].weight = 50, "a seat grown past the others");
+    less_strict(
         &|p| p.panel.push(PanelSeat::agent("x").weighing(100)),
         "a heavy seat that can carry a share below all of it",
     );

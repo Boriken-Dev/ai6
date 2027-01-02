@@ -594,8 +594,8 @@ impl<'de> serde_core::de::Deserialize<'de> for ai6::bounds::TimeLimit
 pub fn ai6::bounds::TimeLimit::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub fn ai6::bounds::first_bytes(&str, ai6_api::limit::Limit) -> alloc::string::String
 pub fn ai6::bounds::first_chars(&str, ai6_api::limit::Limit) -> alloc::string::String
-pub fn ai6::bounds::looser(&str, &impl serde_core::ser::Serialize + ?core::marker::Sized, &impl serde_core::ser::Serialize + ?core::marker::Sized, &[&str]) -> alloc::vec::Vec<ai6_diptel::station::SettingsNotice>
 pub fn ai6::bounds::one_line_cut(&str, ai6_api::limit::Limit) -> alloc::string::String
+pub fn ai6::bounds::past_default(&str, &impl serde_core::ser::Serialize + ?core::marker::Sized, &impl serde_core::ser::Serialize + ?core::marker::Sized, &[&str]) -> alloc::vec::Vec<ai6_diptel::station::SettingsNotice>
 pub fn ai6::bounds::within_bytes(&str, ai6_api::limit::Limit) -> alloc::string::String
 pub mod ai6::directorates
 pub mod ai6::directorates::m
@@ -3735,7 +3735,7 @@ pub ai6::directorates::m::review::Vote::Redo
 pub ai6::directorates::m::review::AppliedPolicy::from: ai6::directorates::m::review::PolicySource
 pub ai6::directorates::m::review::AppliedPolicy::ignored: core::option::Option<ai6::directorates::m::review::IgnoredNaming>
 pub ai6::directorates::m::review::AppliedPolicy::name: core::option::Option<alloc::string::String>
-pub ai6::directorates::m::review::AppliedPolicy::weakens: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::review::AppliedPolicy::outside_base: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::directorates::m::review::ArbiterSeat
 pub ai6::directorates::m::review::ArbiterSeat::agent: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::review::ArbiterSeat::role: core::option::Option<alloc::string::String>
@@ -5766,8 +5766,8 @@ pub ai6::directorates::q::overlays::IssuedOverlay::manifest: coqui_aos::read::Do
 pub ai6::directorates::q::overlays::IssuedOverlay::record: ai6::directorates::q::overlays::OverlayRecord
 pub struct ai6::directorates::q::overlays::IssuedOverlays
 pub ai6::directorates::q::overlays::IssuedOverlays::install_order: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::q::overlays::IssuedOverlays::non_defaults: alloc::vec::Vec<coqui_aos::apply::NonDefaultSetting>
 pub ai6::directorates::q::overlays::IssuedOverlays::overlays: alloc::vec::Vec<ai6::directorates::q::overlays::IssuedOverlay>
-pub ai6::directorates::q::overlays::IssuedOverlays::weakenings: alloc::vec::Vec<coqui_aos::apply::NonDefaultSetting>
 pub struct ai6::directorates::q::overlays::OverlayRecord
 impl ai6::directorates::q::overlays::OverlayRecord
 pub fn ai6::directorates::q::overlays::OverlayRecord::builder(impl core::convert::Into<alloc::string::String>, ai6::directorates::q::overlays::OverlayFrom) -> ai6::directorates::q::overlays::OverlayRecordBuilder
@@ -16125,8 +16125,8 @@ pub mod ai6::private_file
 pub ai6::private_file::Kept::refused: alloc::vec::Vec<(std::path::PathBuf, alloc::string::String)>
 pub ai6::private_file::Kept::tightened: alloc::vec::Vec<std::path::PathBuf>
 impl ai6::private_file::Kept
+pub fn ai6::private_file::Kept::notices(&self) -> alloc::vec::Vec<ai6_diptel::station::SettingsNotice>
 pub fn ai6::private_file::Kept::report(&self) -> core::option::Option<ai6_diptel::station::SettingsNotice>
-pub fn ai6::private_file::Kept::weakenings(&self) -> alloc::vec::Vec<ai6_diptel::station::SettingsNotice>
 pub fn ai6::private_file::create_new(&std::path::Path, &[u8]) -> core::io::error::Result<()>
 pub fn ai6::private_file::is_owner_only(&std::path::Path) -> core::io::error::Result<bool>
 pub fn ai6::private_file::keep_private(impl core::iter::traits::collect::IntoIterator<Item = std::path::PathBuf>) -> ai6::private_file::Kept
@@ -18282,8 +18282,8 @@ pub mod ai6::station::private_files
 pub ai6::station::private_files::Kept::refused: alloc::vec::Vec<(std::path::PathBuf, alloc::string::String)>
 pub ai6::station::private_files::Kept::tightened: alloc::vec::Vec<std::path::PathBuf>
 impl ai6::private_file::Kept
+pub fn ai6::private_file::Kept::notices(&self) -> alloc::vec::Vec<ai6_diptel::station::SettingsNotice>
 pub fn ai6::private_file::Kept::report(&self) -> core::option::Option<ai6_diptel::station::SettingsNotice>
-pub fn ai6::private_file::Kept::weakenings(&self) -> alloc::vec::Vec<ai6_diptel::station::SettingsNotice>
 pub const ai6::station::private_files::LINK_IDENTITY_FILE: &str
 pub fn ai6::station::private_files::files(&std::path::Path, &std::path::Path) -> alloc::vec::Vec<std::path::PathBuf>
 pub fn ai6::station::private_files::keep_private(&std::path::Path, &std::path::Path) -> ai6::private_file::Kept
@@ -22186,7 +22186,7 @@ pub fn ai6::wire::keys::KeyView::from(ai6::directorates::registry::api_keys::Api
 pub ai6::AppliedPolicy::from: ai6::directorates::m::review::PolicySource
 pub ai6::AppliedPolicy::ignored: core::option::Option<ai6::directorates::m::review::IgnoredNaming>
 pub ai6::AppliedPolicy::name: core::option::Option<alloc::string::String>
-pub ai6::AppliedPolicy::weakens: core::option::Option<alloc::string::String>
+pub ai6::AppliedPolicy::outside_base: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::Approval
 pub ai6::Approval::answers: core::option::Option<ai6::directorates::registry::approvals::ApprovalAnswers>
 pub ai6::Approval::at: f64

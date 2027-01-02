@@ -4017,7 +4017,7 @@ tty = false
     }
 
     #[test]
-    fn strict_refuses_an_unpinned_library_and_off_loads_it_as_a_weakening() {
+    fn strict_refuses_an_unpinned_library_and_off_loads_it_with_a_notice() {
         let (directory, _library, _bytes) = one_library();
         let strict = PluginPolicy::new(Some(PinSet::new()));
         let plugins = strict.scan(&[directory.path().to_path_buf()]);

@@ -701,7 +701,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     if let Some(report) = kept.report() {
         log("universal-exports", report);
     }
-    for notice in kept.weakenings() {
+    for notice in kept.notices() {
         log("universal-exports", notice);
     }
     for (path, why) in &kept.refused {

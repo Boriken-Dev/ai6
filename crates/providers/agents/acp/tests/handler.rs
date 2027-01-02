@@ -604,15 +604,15 @@ fn a_run_at_desk_or_an_unknown_clearance_is_refused_at_start_and_resume() {
 }
 
 #[test]
-fn a_desk_run_starts_only_on_a_setting_reported_as_a_weakening() {
+fn a_desk_run_starts_only_on_a_reported_setting() {
     for answer in launched("desk", "unconfined_desk = true\n") {
         assert_eq!(answer, Ok(()));
     }
-    let weakenings = handler("unconfined_desk = true\n").weakenings().unwrap();
-    assert_eq!(weakenings.len(), 1, "{weakenings:?}");
-    assert_eq!(weakenings[0].path, "unconfined_desk", "{weakenings:?}");
+    let notices = handler("unconfined_desk = true\n").weakenings().unwrap();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].path, "unconfined_desk", "{notices:?}");
     assert_eq!(
-        weakenings[0].class,
+        notices[0].class,
         ai6::station::settings_status::SettingsClass::RiskStatus
     );
     assert!(handler("").weakenings().unwrap().is_empty());
@@ -891,11 +891,11 @@ fn an_agent_known_to_work_for_itself_is_refused_even_when_its_record_opts_in() {
 }
 
 #[test]
-fn the_opt_in_is_a_weakening() {
-    let weak = handler("client_tools = true\n").weakenings().unwrap();
+fn the_opt_in_is_reported() {
+    let notices = handler("client_tools = true\n").weakenings().unwrap();
     assert!(
-        weak.iter().any(|notice| notice.path == "client_tools"),
-        "{weak:?}"
+        notices.iter().any(|notice| notice.path == "client_tools"),
+        "{notices:?}"
     );
     assert!(handler("").weakenings().unwrap().is_empty());
 }

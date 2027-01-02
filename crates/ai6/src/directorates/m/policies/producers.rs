@@ -83,7 +83,7 @@ pub(super) fn with(value: &Value, path: &[&str], new: &Value) -> Value {
 
 /// The values a ranked key takes that rank below its default: one step past it, and the bound
 /// lifted where the type can lift it. An ascending key ranks lower the smaller it is.
-pub(super) fn looser(item: &Ranked) -> Vec<Value> {
+pub(super) fn below_default(item: &Ranked) -> Vec<Value> {
     let Some(default) = item.default.as_deref() else {
         return Vec::new();
     };
@@ -219,7 +219,7 @@ impl<V: Describe> Family<V> {
                 continue;
             }
             let path: Vec<&str> = item.path.split('.').collect();
-            for new in looser(&item) {
+            for new in below_default(&item) {
                 let moved = with(&defaults, &path, &new);
                 let found = self.judge_default(policy, &moved);
                 assert_eq!(

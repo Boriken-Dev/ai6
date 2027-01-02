@@ -2638,7 +2638,7 @@ mod tests {
     }
 
     #[test]
-    fn the_record_reports_its_loosened_limits() {
+    fn the_record_reports_its_limits_outside_policy() {
         let record = crate::directorates::m::records::from_json::<crate::RegistryRecord>(
             &serde_json::json!({
                 "provider": { "access_policy_bytes": null },

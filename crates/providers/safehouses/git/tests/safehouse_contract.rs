@@ -427,11 +427,11 @@ fn a_branch_made_before_a_history_reset_is_refused_at_push() {
     // A reset also rewrites the base, so two checks refuse it: with the shared-root check off,
     // the rewritten-base check still refuses the push.
     let root = tempfile::tempdir().unwrap();
-    let weak = Git::new(GitConfig {
+    let no_root_check = Git::new(GitConfig {
         require_shared_root: false,
         ..GitConfig::default()
     });
-    let (bare, target, run) = cloned_remote(root.path(), &weak, false);
+    let (bare, target, run) = cloned_remote(root.path(), &no_root_check, false);
     fs::write(target.join("work.txt"), "work\n").unwrap();
     reset_history(&bare);
     let Err(error) = save_main(&run) else {
@@ -444,10 +444,10 @@ fn a_branch_made_before_a_history_reset_is_refused_at_push() {
         "{error}"
     );
     let root = tempfile::tempdir().unwrap();
-    let (bare, target, run) = cloned_remote(root.path(), &weak, true);
+    let (bare, target, run) = cloned_remote(root.path(), &no_root_check, true);
     fs::write(target.join("work.txt"), "work\n").unwrap();
     reset_history(&bare);
-    save_main(&run).expect("both checks weakened pushes");
+    save_main(&run).expect("both checks off pushes");
 }
 
 #[test]
@@ -483,11 +483,11 @@ fn a_worktree_based_on_a_branch_the_origin_has_reset_is_refused() {
         panic!("a start from the old root must be refused");
     };
     assert!(error.to_string().contains("shares no history"), "{error}");
-    let weak = Git::new(GitConfig {
+    let no_root_check = Git::new(GitConfig {
         require_shared_root: false,
         ..GitConfig::default()
     });
-    assert!(weak.open(&spec.to_value().unwrap()).is_ok());
+    assert!(no_root_check.open(&spec.to_value().unwrap()).is_ok());
 }
 
 /// A repository on `main` with one commit.

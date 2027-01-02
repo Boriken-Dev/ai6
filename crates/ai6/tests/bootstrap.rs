@@ -602,8 +602,8 @@ fn a_station_starts_with_its_token_from_each_built_in_provider() {
         assert!(!said.contains(&token), "{provider}: {said}");
         if provider != "file" {
             assert!(
-                said.contains("weaken") || said.contains("inherit") || said.contains("inline"),
-                "{provider} is reported as a weakening: {said}"
+                said.contains("inherit") || said.contains("inline"),
+                "{provider} is reported: {said}"
             );
         }
     }

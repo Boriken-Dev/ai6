@@ -50,7 +50,7 @@ class CompartmentView {
   const CompartmentView({
     required this.id,
     required this.settings,
-    required this.weakenings,
+    required this.outsidePolicy,
     required this.covers,
     required this.readIn,
     required this.writable,
@@ -60,7 +60,7 @@ class CompartmentView {
 
   /// What the settings form holds: its description, actions, floor and limits.
   final Map<String, Object?> settings;
-  final List<String> weakenings;
+  final List<String> outsidePolicy;
   final List<CompartmentEntry> covers;
   final List<CompartmentEntry> readIn;
   final bool writable;
@@ -78,7 +78,7 @@ class CompartmentView {
         'min_clearance': ?json['min_clearance'],
         'limits': ?json['limits'],
       },
-      weakenings: (json['weakenings'] as List<dynamic>? ?? const [])
+      outsidePolicy: (json['weakenings'] as List<dynamic>? ?? const [])
           .cast<String>(),
       covers: entries('covers'),
       readIn: entries('read_in'),
@@ -451,12 +451,12 @@ class _CompartmentCard extends StatelessWidget {
               for (final action
                   in view.settings['actions'] as List<dynamic>? ?? const [])
                 Chip(label: Text('$action')),
-              for (final finding in view.weakenings)
+              for (final finding in view.outsidePolicy)
                 Tooltip(
                   message: finding,
                   child: Chip(
                     label: const Text('Setting differs from default'),
-                    key: Key('compartment-weakening-${view.id}'),
+                    key: Key('compartment-outside-policy-${view.id}'),
                   ),
                 ),
             ],

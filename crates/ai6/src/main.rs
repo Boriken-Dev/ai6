@@ -1528,7 +1528,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
     if let Some(report) = kept.report() {
         eprintln!("{}", log_line("ai6", &report));
     }
-    for notice in kept.weakenings() {
+    for notice in kept.notices() {
         eprintln!("{}", log_line("ai6", &notice));
     }
     let system_policies = match located.system_policies() {
@@ -1570,7 +1570,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         .protected_path(&opened.identity_dir)
         .sealing_dir(&opened.identity_dir)
         .protected_path(&opened.config_dir)
-        .key_file_notices(kept.weakenings())
+        .key_file_notices(kept.notices())
         .bootstrap_refusals(bootstrap_refusals(&located))
         .bootstrap(located.clone())
         .config_poll(located.value.provider.poll())

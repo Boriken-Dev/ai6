@@ -802,7 +802,7 @@ mod theater {
         let c = format!("overlay-setup-c-{}", std::process::id());
         let lines = run(&state, &c, read).await.unwrap();
         assert_eq!(lines, ["install install tools", "sync sync tools"]);
-        let weakened: Vec<String> = state
+        let reported: Vec<String> = state
             .intake
             .timeline_events("G")
             .unwrap()
@@ -811,8 +811,8 @@ mod theater {
             .map(|event| event.detail[TimelineDetailKey::Weakening].clone())
             .collect();
         assert!(
-            weakened.iter().any(|id| id == "network-not-enforced"),
-            "{weakened:?}"
+            reported.iter().any(|id| id == "network-not-enforced"),
+            "{reported:?}"
         );
         release_store(&root.path().join("state"));
         crate::station::overlays::release(&root.path().join("home/.ai6/overlays")).unwrap();

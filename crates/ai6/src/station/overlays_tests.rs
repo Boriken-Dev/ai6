@@ -592,14 +592,12 @@ fn a_skill_of_the_same_name_is_the_later_overlays_and_the_collision_is_reported(
     assert_eq!(delivered.overlays.skills[0].overlay, "late");
     assert!(
         delivered
-            .weakenings
+            .non_defaults
             .iter()
-            .any(
-                |reported| reported.weakening.id.as_str() == "skill-collision"
-                    && reported.weakening.subject.contains("early")
-            ),
+            .any(|reported| reported.setting.id.as_str() == "skill-collision"
+                && reported.setting.subject.contains("early")),
         "{:?}",
-        delivered.weakenings
+        delivered.non_defaults
     );
 }
 
@@ -652,12 +650,12 @@ fn an_overlay_with_no_pin_is_refused_unless_allowed_and_is_reported_when_it_is()
     let delivered = case.deliver(&prepared, &[], true, "codex").unwrap();
     assert!(
         delivered
-            .weakenings
+            .non_defaults
             .iter()
-            .any(|reported| reported.weakening.id.as_str() == "unpinned"
+            .any(|reported| reported.setting.id.as_str() == "unpinned"
                 && reported.overlay == "tools"),
         "{:?}",
-        delivered.weakenings
+        delivered.non_defaults
     );
 }
 
@@ -1235,11 +1233,11 @@ fn a_context_md_beside_an_overlay_md_body_is_reported_and_not_delivered() {
     assert!(!text.contains("name: tools"), "{text}");
     assert!(
         delivered
-            .weakenings
+            .non_defaults
             .iter()
             .any(|reported| reported.overlay == "tools"
-                && reported.weakening.id.as_str() == "context-ignored"
-                && reported.weakening.subject == "CONTEXT.md")
+                && reported.setting.id.as_str() == "context-ignored"
+                && reported.setting.subject == "CONTEXT.md")
     );
 }
 
@@ -1286,9 +1284,9 @@ fn an_overlay_without_a_body_still_delivers_context_md_unreported() {
     assert!(delivered.context.unwrap().contains("Loose context"));
     assert!(
         !delivered
-            .weakenings
+            .non_defaults
             .iter()
-            .any(|reported| reported.weakening.id.as_str() == "context-ignored")
+            .any(|reported| reported.setting.id.as_str() == "context-ignored")
     );
 }
 /// An overlay holding a `hook.sh`, pinned, with hooks allowed at its digest when `allowed`.
@@ -1336,11 +1334,11 @@ fn hooks_are_off_until_allowed_at_the_overlay_s_digest_and_the_events_claude_lac
         .unwrap();
     assert!(off.overlays.hooks.is_empty());
     assert!(
-        off.weakenings
+        off.non_defaults
             .iter()
-            .any(|reported| reported.weakening.id.as_str() == "hook-not-allowed"),
+            .any(|reported| reported.setting.id.as_str() == "hook-not-allowed"),
         "{:?}",
-        off.weakenings
+        off.non_defaults
     );
     // Allowed at another digest is not allowed at this one.
     let elsewhere = coqui_aos::Digest::parse(&format!("sha256:{}", "0".repeat(64))).unwrap();
@@ -1388,10 +1386,10 @@ fn hooks_are_off_until_allowed_at_the_overlay_s_digest_and_the_events_claude_lac
         "it runs from the store's read-only copy, not the source"
     );
     let unsupported: Vec<&str> = on
-        .weakenings
+        .non_defaults
         .iter()
-        .filter(|reported| reported.weakening.id.as_str() == "hook-unsupported")
-        .map(|reported| reported.weakening.subject.as_str())
+        .filter(|reported| reported.setting.id.as_str() == "hook-unsupported")
+        .map(|reported| reported.setting.subject.as_str())
         .collect();
     for lacking in ["cd", "pre-compact", "pre-env"] {
         assert!(

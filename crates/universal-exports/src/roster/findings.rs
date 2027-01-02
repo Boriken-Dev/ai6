@@ -1719,7 +1719,7 @@ mod tests {
 
     #[cfg(feature = "cli")]
     #[tokio::test]
-    async fn an_apply_of_a_looser_assistant_waits_for_confirmation() {
+    async fn an_apply_of_an_assistant_outside_policy_waits_for_confirmation() {
         use ai6::{ConfigProvider, SqlProvider};
 
         let directory = crate::controls::tests::CaseDir::new();
@@ -2088,7 +2088,7 @@ mod tests {
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let served = served_with_roster(&roles, Some(source.clone())).await;
 
-        let looser = json!({
+        let outside_policy = json!({
             "peers": {
                 "pin": true,
                 "pin_attempts": 3,
@@ -2105,7 +2105,7 @@ mod tests {
             &served.operator,
             reqwest::Method::PUT,
             "roster/station/settings",
-            Some(looser.clone()),
+            Some(outside_policy.clone()),
         )
         .await;
         assert_eq!(held.status(), StatusCode::OK);
@@ -2132,7 +2132,7 @@ mod tests {
             &served.operator,
             reqwest::Method::PUT,
             "roster/station/settings?confirm=true",
-            Some(looser),
+            Some(outside_policy),
         )
         .await;
         assert_eq!(confirmed.status(), StatusCode::OK);
