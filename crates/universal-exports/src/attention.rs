@@ -518,11 +518,7 @@ pub(crate) async fn read(
                 headers.clone(),
                 Path(operation.clone())
             ),
-            held::summary(
-                State(gateway.clone()),
-                headers.clone(),
-                Path(operation.clone())
-            ),
+            held::summary_data(&gateway, &headers, operation.clone()),
             crate::list_user_mission_proposals(
                 State(gateway.clone()),
                 headers.clone(),
@@ -531,19 +527,12 @@ pub(crate) async fn read(
             async {
                 // A gateway that keeps no Registry holds no logins to ask after.
                 gateway.registry.as_ref()?;
-                Some(
-                    pools::operation_pools(
-                        State(gateway.clone()),
-                        headers.clone(),
-                        Path(operation.clone()),
-                    )
-                    .await,
-                )
+                Some(pools::operation_pools_data(&gateway, &headers, operation.clone()).await)
             },
         );
         match pools.map(Read::of) {
             None => {}
-            Some(Read::Done(Json(board))) => {
+            Some(Read::Done(board)) => {
                 pools_read.checked.push(scope.clone());
                 for account in board.accounts {
                     let Some(login) = account.login else {
@@ -623,7 +612,7 @@ pub(crate) async fn read(
             Read::Unavailable(cause) => green_read.gap(scope.clone(), &cause, cause_bytes),
         }
         match Read::of(briefs) {
-            Read::Done(Json(briefs)) => {
+            Read::Done(briefs) => {
                 held_read.checked.push(scope.clone());
                 for entry in briefs {
                     let entity = Entity {
