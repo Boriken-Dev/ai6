@@ -94,6 +94,7 @@ const MOVES: &[(&str, &str)] = &[
     ("directorates/registry/store.rs", "fn elect("),
     ("directorates/registry/store.rs", "fn finish_locked("),
     ("station/overlays.rs", "fn place("),
+    ("station/server/checkouts.rs", "fn rename_into_place("),
     ("station/node/repair.rs", "fn point("),
     ("station/node/repair.rs", "fn install("),
     // The second half of `replace`, and a staged file `write_new_private` has synced.
