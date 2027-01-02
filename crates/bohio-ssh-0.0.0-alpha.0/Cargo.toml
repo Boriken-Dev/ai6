@@ -1,4 +1,4 @@
-# bohio/providers/ssh at 54a72a851aa341371834390cf52b7d582a2051f4, with what it inherits written out.
+# bohio/providers/ssh at aa418db0d14a5fd756785e6fc2e4e471454016a5, with what it inherits written out.
 [package]
 name = "bohio-ssh"
 description = "A Bohío provider for a machine reached over SSH: its terminal, its processes and, over SFTP, its files"
@@ -29,7 +29,7 @@ features = ["randr", "xtest"]
 [dependencies.russh]
 version = "0.65"
 default-features = false
-features = ["ring", "rsa"]
+features = ["des", "dsa", "ring", "rsa"]
 [dependencies.russh-sftp]
 version = "4"
 [dependencies.sha1]

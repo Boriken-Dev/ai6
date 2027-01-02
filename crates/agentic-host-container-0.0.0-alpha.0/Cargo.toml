@@ -1,4 +1,4 @@
-# agentic-host/crates/agentic-host-container at 26be03148c0695570a15aad7d438406acfa32d90, with what it inherits written out.
+# agentic-host/crates/agentic-host-container at 0c9baa9c17a0721a389b59bfcb69792510752cce, with what it inherits written out.
 [package]
 name = "agentic-host-container"
 description = "A running Docker or Podman container reached with exec, as host_exec and host_files sources"

@@ -11,6 +11,15 @@ Imports: the root holds `Ssh` (the provider), `SshSettings` (its settings; `SshS
 `library` (written by `guatiao::local_providers!`: `registry.register_local("bohio-ssh", bohio_ssh::library)`; `bohio` does it with
 feature `ssh`), `Connection`, `Captured`, `Platform` and `ReverseForward` (below).
 
+## The hosts of an ssh configuration
+
+`SshHosts` (provider `ssh-config`, a `DiscoverySource` with `watch`) finds the hosts that an OpenSSH client configuration names.
+`HostsConfig { file: "~/.ssh/config", watch_every: "10s" }`. Each `Host` name without a pattern is a `Found` with one way,
+`ssh://USER@HOSTNAME:PORT`, whose `settings` are this crate's: `identity` (the first `IdentityFile` that is there), `agent`, `agent_address`,
+`connect_timeout`. A host with a `ProxyJump` or `ProxyCommand` is `ssh://USER@NAME:PORT` with `client = "openssh"`, which reads the file
+itself (`ssh_args = ["-F", FILE]` for one that is not the usual). The first value counts, `Include` is followed (wildcards in the last part of a
+path), and a `Match` counts when it is `all` or names hosts alone. `StrictHostKeyChecking` and known hosts files are not taken over.
+
 ## A source that asks its owner
 
 `Ssh::attended(settings: SshSettings, asker: Object<dyn Asker>) -> Result<Ssh, ProviderError>` is for an application that makes the source
@@ -110,6 +119,8 @@ Building the source never touches the network or a key file; the first `describe
 ## Behaviour
 
 - Login order: agent keys, then the key file, then the password. The refusal names each way tried and never a secret.
+- Algorithms: everything `russh` speaks, the strong ones first. SHA-1 key exchanges and MACs, CBC ciphers, 3DES and DSA keys come last, so
+  only a server with nothing better gets them. `arcfour`, `hmac-md5` and `umac` are not in `russh`.
 - **Exec**: one exec channel. The command line is `cd -- 'DIR' && exec env [-i] [-u 'K'] -- 'K=V' 'prog' 'arg'...`, every word single-quoted for the host's
   login shell, which must be a POSIX one (a Windows server is not served). The environment is on the line because servers refuse the `env`
   channel request by default. A program word that starts with `-` is made `./WORD` (`exec` and `env` would read it as an option), and under

@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-env at b9d1be8e660047bfaf1a13a10522e9be4d619a11, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-env at 309a2a42707ac86ff98aac5ae481721c34440c1a, with what it inherits written out.
 test = [{ name = "served", required-features = ["testing"] }, { name = "tools", required-features = ["testing"] }, { name = "layer", required-features = ["testing"] }, { name = "intercept", required-features = ["testing"] }]
 [package]
 name = "coqui-acp-env"
@@ -25,7 +25,7 @@ testing = []
 getrandom = "0.4"
 [dependencies.agentic-host]
 git = "https://github.com/Boriken-Dev/agentic-host"
-rev = "26be03148c0695570a15aad7d438406acfa32d90"
+rev = "0c9baa9c17a0721a389b59bfcb69792510752cce"
 [dependencies.coqui-transport]
 git = "https://github.com/Boriken-Dev/coqui-transport"
 rev = "294c3784e8f802c70fc050b250d6da5024b13b16"

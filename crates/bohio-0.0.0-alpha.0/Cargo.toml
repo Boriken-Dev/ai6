@@ -1,5 +1,5 @@
-# bohio/crates/bohio at 54a72a851aa341371834390cf52b7d582a2051f4, with what it inherits written out.
-bin = [{ name = "bohio", path = "src/main.rs", required-features = ["cli"], doc = false }]
+# bohio/crates/bohio at aa418db0d14a5fd756785e6fc2e4e471454016a5, with what it inherits written out.
+bin = [{ name = "bohio", path = "src/main.rs", required-features = ["cli"], doc = false }, { name = "git-remote-bohio", path = "src/bin/git-remote-bohio.rs", required-features = ["cli"], doc = false }]
 test = [{ name = "gui", required-features = ["gui"] }, { name = "gui_presence", required-features = ["gui"] }, { name = "gui_helper", required-features = ["gui"] }, { name = "gui_stream", required-features = ["gui"] }, { name = "cli", required-features = ["cli"] }, { name = "embed", required-features = ["cli"] }, { name = "link", required-features = ["cli"] }, { name = "transports", required-features = ["cli"] }, { name = "windows", required-features = ["cli"] }, { name = "pairing", required-features = ["cli"] }, { name = "tools_gui", required-features = ["gui"] }, { name = "mcp", required-features = ["cli"] }, { name = "console", required-features = ["cli"] }, { name = "power_media", required-features = ["cli"] }, { name = "plugins", required-features = ["cli"] }, { name = "ssh", required-features = ["cli", "ssh"] }, { name = "gui_helper_exec", required-features = ["gui", "cli"] }]
 [package]
 name = "bohio"
@@ -336,7 +336,7 @@ version = "3"
 [dev-dependencies.russh]
 version = "0.65"
 default-features = false
-features = ["ring", "rsa"]
+features = ["des", "dsa", "ring", "rsa"]
 [dev-dependencies.tokio]
 version = "1"
 default-features = false
