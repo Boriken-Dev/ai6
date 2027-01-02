@@ -536,54 +536,32 @@ cdn = "fonts"
         expect((records['bob'] as Map)['pages'], {'audit': 60});
         expect((records['bob'] as Map)['appearance'], {'look': 'office'});
 
-        // A browser's prior per-person choices and the old desktop choices are transferred
-        // once. A concurrent write on another device wins for the fields it supplied.
+        // A person's record is all that decides their choices: what else the device keeps is not read.
         await tester.pumpWidget(const SizedBox.shrink());
         await reloaded.logout();
         signedIn = 'carol';
+        records['carol'] = {
+          'appearance': {
+            'look': 'dossier',
+            'mode': 'dark',
+            'table_density': 'compact',
+            'missions_as_table': true,
+          },
+          'chat': {'layout': 'expanded', 'width': 500},
+        };
         SharedPreferences.setMockInitialValues({
-          'oo.theme': 'light',
-          'oo.theme.https://gateway.example|carol': 'red-file',
-          'oo.backdrop.https://gateway.example|carol': false,
-          'oo.chat.carol': '{"layout":"expanded","width":440}',
-          'oo.chat.carol.follow': true,
-          'oo.chat.carol.conversation': 'previous',
-          'oo.table_density': 'compact',
-          'oo.missions_table': true,
+          'oo.theme': 'red-file',
+          'oo.chat.carol': '{"layout":"docked","width":440}',
         });
-        race = true;
         final priorWrites = writes;
         await resume(reloaded);
+        expect(writes, priorWrites);
         expect(
           reloaded.look,
-          const AppearanceChoice(look: 'dossier', mode: 'light'),
+          const AppearanceChoice(look: 'dossier', mode: 'dark'),
         );
-        expect(reloaded.backdrop, isFalse);
-        expect(reloaded.personalChatSettings?.width, 500);
-        expect(reloaded.personalChatSettings?.layout, 'expanded');
-        expect(reloaded.personalChatSettings?.followAtOnce, isTrue);
-        expect(reloaded.personalChatSettings?.lastConversation, 'previous');
         expect(OoTablePreferences.density.value, OoDensity.compact);
         expect(OoTablePreferences.missionsAsTable.value, isTrue);
-        expect((records['carol'] as Map)['appearance'], {
-          'look': 'dossier',
-          'mode': 'light',
-          'backdrop': false,
-          'table_density': 'compact',
-          'missions_as_table': true,
-        });
-        expect(writes, priorWrites + 1);
-        expect((await SharedPreferences.getInstance()).getKeys(), {
-          AppearancePreferences.lookKey,
-          AppearancePreferences.modeKey,
-        });
-        await reloaded.logout();
-        await resume(reloaded);
-        expect(writes, priorWrites + 1);
-        expect(
-          reloaded.look,
-          const AppearanceChoice(look: 'dossier', mode: 'light'),
-        );
 
         final chat = ChatPreferences(
           (_) => reloaded.personalChatSettings!,
@@ -592,6 +570,8 @@ cdn = "fonts"
         final held = await chat.read('carol');
         expect(held?.layout, ChatLayout.expanded);
         expect(held?.width, 500.0);
+        // Another device saves in between: its choices stay beside this one's.
+        race = true;
         await chat.write(
           'carol',
           ChatPlace(
@@ -608,6 +588,11 @@ cdn = "fonts"
         await tester.pumpAndSettle();
         await reloaded.logout();
         await resume(reloaded);
+        expect(race, isFalse);
+        expect(
+          reloaded.look,
+          const AppearanceChoice(look: 'dossier', mode: 'light'),
+        );
         expect(reloaded.personalChatSettings?.layout, 'docked');
         expect(reloaded.personalChatSettings?.width, 460);
         expect(reloaded.personalChatSettings?.followAtOnce, isFalse);
@@ -617,33 +602,6 @@ cdn = "fonts"
         );
         expect(OoTablePreferences.density.value, OoDensity.comfortable);
         expect(OoTablePreferences.missionsAsTable.value, isFalse);
-
-        // A failed transfer preserves the old settings for another sign-in.
-        await reloaded.logout();
-        signedIn = 'dave';
-        SharedPreferences.setMockInitialValues({
-          'oo.theme': 'light',
-          'oo.backdrop': false,
-        });
-        refuseWrite = true;
-        await resume(reloaded);
-        expect(records['dave'], isNull);
-        expect(
-          (await SharedPreferences.getInstance()).getString('oo.theme'),
-          'light',
-        );
-        await reloaded.logout();
-        refuseWrite = false;
-        await resume(reloaded);
-        expect(
-          reloaded.look,
-          const AppearanceChoice(look: 'office', mode: 'light'),
-        );
-        expect(reloaded.backdrop, isFalse);
-        expect((await SharedPreferences.getInstance()).getKeys(), {
-          AppearancePreferences.lookKey,
-          AppearancePreferences.modeKey,
-        });
 
         await reloaded.logout();
         signedIn = 'eve';

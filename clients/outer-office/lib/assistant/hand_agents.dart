@@ -140,17 +140,14 @@ class PreferencesHandAgentStore implements HandAgentStore {
   /// The signed-in person's ID.
   final String person;
 
-  static const _legacyKey = 'oo.hand_agents';
-
   /// Where [person]'s agents are kept.
   static String keyOf(String person) => 'oo.hand_agents.$person';
 
-  /// Drops what [person] kept, and the list older builds kept for everyone.
+  /// Drops what [person] kept.
   static Future<void> clear(String person) async {
     try {
       final preferences = await SharedPreferences.getInstance();
       await preferences.remove(keyOf(person));
-      await preferences.remove(_legacyKey);
     } on Object {
       // Nothing was kept.
     }

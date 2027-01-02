@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- Outer Office no longer carries over the look, table and chat choices that builds before the saved preferences kept on a device. What a person saved at the gateway is unchanged.
 - **AI6's own kind of secret provider, `ai6_secret`, and its libraries `ai6-secret-system` and `ai6-secret-bitwarden`.** Every secret provider is one of Guácara's kind `guacara_secrets`: load Guácara's `system` and `bitwarden` instead. Its `system` cannot read what the old one wrote, so those values are stored again; its `bitwarden` asks the server itself and takes `email` and `password` where the old one could take a `session` of the `bw` program. A script serves `guacara_secrets` too.
 
 ### Changed

@@ -163,49 +163,6 @@ extension MissionBoardBoardPreferences on MissionBoard {
         notifyListeners();
       });
 
-  /// Transfers any historical choices that the gateway does not already hold. The old keys are
-  /// removed only after a successful read and, when needed, a conditional save.
-  Future<void> _migrateOoPreferences(String token) async {
-    final person = userSession?.personId;
-    final device = appearance;
-    if (person == null || device == null) return;
-    final legacy = await device.legacy(
-      apiOrigin,
-      person,
-      personalChatSettings ?? const ChatSettings(),
-    );
-    if (legacy.keys.isEmpty || accessToken != token) return;
-    await _queuePreferenceWrite((token) async {
-      for (var attempt = 0; ; attempt++) {
-        final current = await _readOoPreferences();
-        final saved = current.settings ?? const <String, Object?>{};
-        final merged = OoSchema.overlay(legacy.values, saved);
-        final needsSave = legacy.values.entries.any((entry) {
-          final known = saved[entry.key] as Map?;
-          return (entry.value as Map).keys.any(
-            (key) => known == null || !known.containsKey(key),
-          );
-        });
-        try {
-          final stored = needsSave
-              ? (await _replaceOoPreferences(
-                  merged,
-                  current.version,
-                  token,
-                )).settings
-              : current.settings;
-          if (accessToken != token) return;
-          _applyPersonalConfig(stored);
-          await device.saveLook(_look);
-          await device.forgetLegacy(legacy.keys);
-          return;
-        } on OoPreferencesChanged {
-          if (attempt >= 2) rethrow;
-        }
-      }
-    });
-  }
-
   void _applyPersonalConfig(
     Map<String, Object?>? personal, {
     bool showChoices = true,

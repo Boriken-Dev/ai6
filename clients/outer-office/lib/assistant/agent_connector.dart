@@ -110,17 +110,14 @@ class PreferencesAgentMemory implements AgentMemory {
   /// The signed-in person's ID.
   final String person;
 
-  static const _legacyKey = 'oo.agent_sessions';
-
   /// Where [person]'s sessions are kept.
   static String keyOf(String person) => 'oo.agent_sessions.$person';
 
-  /// Drops what [person] kept, and the table older builds kept for everyone.
+  /// Drops what [person] kept.
   static Future<void> clear(String person) async {
     try {
       final preferences = await SharedPreferences.getInstance();
       await preferences.remove(keyOf(person));
-      await preferences.remove(_legacyKey);
     } on Object {
       // Nothing was kept.
     }

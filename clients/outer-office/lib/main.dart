@@ -344,8 +344,8 @@ Future<void> _startDesktop() async {
 /// Now in Unix seconds, from which the sample data's times are measured.
 double _demoNow() => ooClock().millisecondsSinceEpoch / 1000;
 
-/// The last look and mode are needed before the gateway knows who's signing in. Older versions also
-/// kept personal choices here. Their keys are consumed once a sign-in has read and saved them.
+/// The look and mode last drawn on this device, for the pages shown before the gateway knows who
+/// signs in. Every other choice of a person is in their record at the gateway.
 class AppearancePreferences {
   AppearancePreferences(Future<SharedPreferences> preferences)
     : _load = (() => preferences);
@@ -354,11 +354,6 @@ class AppearancePreferences {
   final Future<SharedPreferences> Function() _load;
   static const lookKey = 'oo.pre_sign_in_look';
   static const modeKey = 'oo.pre_sign_in_mode';
-  static const _formerThemeKey = 'oo.pre_sign_in_theme';
-  static const _legacyThemeKey = 'oo.theme';
-  static const _legacyBackdropKey = 'oo.backdrop';
-  static const _legacyDensityKey = 'oo.table_density';
-  static const _legacyMissionsKey = 'oo.missions_table';
 
   Future<void> saveLook(AppearanceChoice choice) async {
     final preferences = await _load();
@@ -370,18 +365,14 @@ class AppearancePreferences {
           ? preferences.remove(key)
           : preferences.setString(key, value));
     }
-    await preferences.remove(_formerThemeKey);
   }
 
   /// The look and mode last drawn on this device, over the deployment's.
   Future<void> restore(MissionBoard board) async {
     final preferences = await _load();
     if (board.accessToken != null) return;
-    final moved = OoConfig.choiceOfTheme(
-      preferences.get(_formerThemeKey) ?? preferences.get(_legacyThemeKey),
-    );
-    final look = preferences.getString(lookKey) ?? moved?.look;
-    final mode = preferences.getString(modeKey) ?? moved?.mode;
+    final look = preferences.getString(lookKey);
+    final mode = preferences.getString(modeKey);
     if (look == null && mode == null) return;
     board.restoreLook(
       AppearanceChoice(
@@ -389,78 +380,6 @@ class AppearancePreferences {
         mode: mode ?? board.look.mode,
       ),
     );
-    if (moved != null) await saveLook(board.look);
-  }
-
-  /// The former device and browser settings, with person-scoped choices taking precedence.
-  Future<({Map<String, Object?> values, List<String> keys})> legacy(
-    Uri origin,
-    String person,
-    ChatSettings chat,
-  ) async {
-    final preferences = await _load();
-    final keys = <String>[];
-    Object? held(String key, {bool scoped = false}) {
-      final personKey = '$key.${origin.origin}|$person';
-      if (scoped && preferences.containsKey(personKey)) keys.add(personKey);
-      if (preferences.containsKey(key)) keys.add(key);
-      return (scoped ? preferences.get(personKey) : null) ??
-          preferences.get(key);
-    }
-
-    final theme = held(_legacyThemeKey, scoped: true);
-    final backdrop = held(_legacyBackdropKey, scoped: true);
-    final density = held(_legacyDensityKey);
-    final missions = held(_legacyMissionsKey);
-    final appearance = <String, Object?>{
-      if (OoConfig.choiceOfTheme(theme) case final choice?) ...{
-        'look': choice.look,
-        'mode': choice.mode,
-      },
-      if (backdrop is bool) 'backdrop': backdrop,
-      if (OoDensity.values.any((one) => one.name == density))
-        'table_density': density,
-      if (missions is bool) 'missions_as_table': missions,
-    };
-    final chatKey = 'oo.chat.$person';
-    final storedChat = held(chatKey);
-    final follow = held('$chatKey.follow');
-    final conversation = held('$chatKey.conversation');
-    final savedChat = <String, Object?>{
-      if (follow is bool) 'follow_at_once': follow,
-      if (conversation is String && conversation.isNotEmpty)
-        'last_conversation': conversation,
-    };
-    if (storedChat is String) {
-      try {
-        final decoded = serde.parse(storedChat);
-        if (decoded is Map) {
-          if (ChatLayout.byName(decoded['layout']) case final layout?) {
-            savedChat['layout'] = layout.name;
-          }
-          final width = decoded['width'];
-          if (width is num && width.isFinite) {
-            savedChat['width'] = chat.clamp(width.toDouble());
-          }
-        }
-      } on Object {
-        // An unreadable historical choice leaves the deployment default.
-      }
-    }
-    return (
-      values: {
-        if (appearance.isNotEmpty) 'appearance': appearance,
-        if (savedChat.isNotEmpty) 'chat': savedChat,
-      },
-      keys: keys,
-    );
-  }
-
-  Future<void> forgetLegacy(List<String> keys) async {
-    final preferences = await _load();
-    for (final key in keys) {
-      await preferences.remove(key);
-    }
   }
 }
 

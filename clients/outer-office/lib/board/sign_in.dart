@@ -249,15 +249,7 @@ extension MissionBoardBoardSignIn on MissionBoard {
     loading = true;
     await refresh();
     if (accessToken != token) return;
-    if (deploymentConfig != null) {
-      try {
-        await _migrateOoPreferences(token);
-      } on Object {
-        // Keep the historical keys for the next successful sign-in.
-      }
-      if (accessToken != token) return;
-      _cacheLook();
-    }
+    if (deploymentConfig != null) _cacheLook();
     _preferencesReady = true;
     notifyListeners();
   }

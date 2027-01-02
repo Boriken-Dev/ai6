@@ -898,24 +898,8 @@ void main() {
       expect(await bea.load(), isEmpty);
     });
 
-    test('a table older builds kept for everyone is never read', () async {
-      SharedPreferences.setMockInitialValues({
-        'oo.hand_agents': jsonEncode([lab.toJson()]),
-        'oo.agent_sessions': jsonEncode({'agent-a': 'sess-old'}),
-      });
-      expect(
-        await const PreferencesHandAgentStore('person-ana').load(),
-        isEmpty,
-      );
-      expect(
-        await const PreferencesAgentMemory('person-ana')
-            .sessionOf('agent-a', 'conv-1'),
-        isNull,
-      );
-    });
-
-    test('signing out clears the person\'s sessions, agents and the old '
-        'shared tables, and no one else\'s', () async {
+    test('signing out clears the person\'s sessions and agents, and no one '
+        'else\'s', () async {
       const ana = PreferencesAgentMemory('person-ana');
       const bea = PreferencesAgentMemory('person-bea');
       await ana.remember('agent-a', 'conv-1', 'sess-ana');

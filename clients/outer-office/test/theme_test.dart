@@ -393,38 +393,6 @@ void main() {
     expect(restarted.backdrop, isTrue);
   });
 
-  testWidgets('a theme kept on the device is moved once to the two keys', (
-    tester,
-  ) async {
-    for (final key in ['oo.pre_sign_in_theme', 'oo.theme']) {
-      for (final (theme, look, mode) in [
-        ('night-ops', 'office', 'dark'),
-        ('light', 'office', 'light'),
-        ('classic', 'dossier', 'light'),
-        ('dusk', 'dossier', 'dark'),
-        ('black-ops', 'black-ops', 'dark'),
-        ('red-file', 'red-file', 'dark'),
-        ('system', 'office', 'system'),
-        ('dusk-x', '', ''),
-      ]) {
-        SharedPreferences.setMockInitialValues({key: theme});
-        final board = MissionBoard(
-          apiOrigin: Uri.parse('https://oo.example'),
-          pollInterval: null,
-        );
-        addTearDown(board.dispose);
-        await AppearancePreferences(SharedPreferences.getInstance())
-            .restore(board);
-        expect(board.look, AppearanceChoice(look: look, mode: mode));
-        final stored = await SharedPreferences.getInstance();
-        if (look.isEmpty) continue;
-        expect(stored.getString(AppearancePreferences.lookKey), look);
-        expect(stored.getString(AppearancePreferences.modeKey), mode);
-        expect(stored.containsKey('oo.pre_sign_in_theme'), isFalse);
-      }
-    }
-  });
-
   testWidgets('every kit icon parses and renders at the icon theme size', (
     tester,
   ) async {

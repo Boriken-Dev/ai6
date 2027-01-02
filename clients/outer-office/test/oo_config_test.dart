@@ -298,7 +298,10 @@ void main() {
         expect(board.look, _redFile);
         expect(board.apiOrigin, Uri.parse('https://unex.example'));
 
-        SharedPreferences.setMockInitialValues({'oo.theme': 'dusk'});
+        SharedPreferences.setMockInitialValues({
+          AppearancePreferences.lookKey: 'dossier',
+          AppearancePreferences.modeKey: 'dark',
+        });
         final chosen = _board(OoConfig.parse(text));
         addTearDown(chosen.dispose);
         await AppearancePreferences(SharedPreferences.getInstance())
@@ -414,7 +417,10 @@ void main() {
     });
     final config = await loadWebConfig(page, client: served);
     expect(config.choice, _redFile);
-    SharedPreferences.setMockInitialValues({'oo.theme': 'classic'});
+    SharedPreferences.setMockInitialValues({
+      AppearancePreferences.lookKey: 'dossier',
+      AppearancePreferences.modeKey: 'light',
+    });
     final board = _board(config);
     addTearDown(board.dispose);
     await AppearancePreferences(SharedPreferences.getInstance()).restore(board);
