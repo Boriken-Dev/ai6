@@ -221,7 +221,7 @@ void main() {
     expect(find.text('L'), findsWidgets);
   });
 
-  testWidgets('Pools: one account is one row naming its Operations', (
+  testWidgets('Accounts: one login is one row, sorted by its name', (
     tester,
   ) async {
     final board = _signedIn((request) {
@@ -238,7 +238,7 @@ void main() {
     }, actions: ['pool.read']);
     await openAt(tester, board, '/pools', size: const Size(1800, 1200));
     expect(listedRows(tester), unorderedEquals(['team/alpha', 'team/beta']));
-    await tester.tap(headerOf('Pool and account'));
+    await tester.tap(headerOf('Login'));
     await tester.pumpAndSettle();
     expect(listedRows(tester), ['team/beta', 'team/alpha']);
   });
