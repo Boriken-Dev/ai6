@@ -326,6 +326,9 @@ final class QueuedMessage {
 
   final bool _steered;
 
+  /// Whether it was given to a running turn and the agent did not take it.
+  bool _cameBack = false;
+
   /// A steer still waiting for its turn to end.
   bool get _goingFirst => _steered && !_handed.isCompleted;
   final Completer<void> _handed = Completer<void>();
@@ -565,6 +568,9 @@ class ChatSession extends ChatNotifier {
   /// User messages sent here whose id the agent has not yet given.
   final List<ChatMessage> _unacked = [];
 
+  /// The user messages a host can put back before replaying from a cursor.
+  Map<(DateTime, String), Queue<ChatMessage>>? _replayUsers;
+
   /// How many updates were applied, to tell whether a prompt that failed got any answer at all.
   int _applied = 0;
 
@@ -575,7 +581,15 @@ class ChatSession extends ChatNotifier {
   StreamSubscription<AcpSessionUpdate>? _updatesSub;
   StreamSubscription<AcpEvent>? _eventsSub;
   StreamSubscription<UsageNotice>? _usageSub;
+  StreamSubscription<AcpSteered>? _steeredSub;
   bool _steering = false;
+
+  /// Messages written to the running turn whose outcome the agent has not said, by the id each was written under.
+  final Map<String, QueuedMessage> _written = {};
+
+  /// Messages written to a turn that the agent has not shown back yet: each is a message of its own, whatever came before it.
+  final List<QueuedMessage> _unshown = [];
+  int _nextSteer = 1;
 
   /// The message and the note of attachments shown for the v1 prompt now under way, and how many updates there had been, so a
   /// prompt the agent refuses before it says anything can take them back.
@@ -591,7 +605,7 @@ class ChatSession extends ChatNotifier {
   /// Whether a message is being handed to the agent.
   bool _delivering = false;
 
-  /// How a turn ended while a message was being handed over, whose queue then goes on once it has been.
+  /// How a turn ended while a message was being handed over or written to it, whose queue goes on once that is settled.
   ({TurnOutcome outcome, bool steered})? _deferredEnd;
 
   // What can be read.
@@ -648,6 +662,20 @@ class ChatSession extends ChatNotifier {
 
   /// Messages written while a turn ran, oldest first. The first is sent when a turn ends as it should.
   List<QueuedMessage> get queue => UnmodifiableListView(_queue);
+
+  /// Messages written to the running turn that the agent has not said it took, oldest first. Each leaves here when the agent
+  /// has it, or goes back to the front of [queue] when it did not take it.
+  List<QueuedMessage> get steering => List.unmodifiable(_written.values);
+
+  /// Whether the running turn can be given a message without being ended: [steer] then writes to it.
+  bool get canSteerTurn {
+    final connection = _connection, remote = sessionId;
+    return _status == ChatStatus.working &&
+        connection != null &&
+        !connection.isClosed &&
+        remote != null &&
+        connection.canSteer(remote);
+  }
 
   /// Why the queue waits for the person rather than going on: a turn that was stopped or failed. Null while it goes on.
   String? get queueHeld => _queueHeld;
@@ -729,7 +757,14 @@ class ChatSession extends ChatNotifier {
 
   /// Puts a message the host holds in the conversation, such as what a kept copy of it says, at [at] when it is given.
   void addMessage(MessageRole role, String text, {DateTime? at}) {
-    _add(_entry(role, text, at: at));
+    final held = role == MessageRole.user && at != null
+        ? (_replayUsers?[(at, text)])
+        : null;
+    _add(
+      held != null && held.isNotEmpty
+          ? held.removeFirst()
+          : _entry(role, text, at: at),
+    );
     _trim();
     notifyListeners();
   }
@@ -859,11 +894,14 @@ class ChatSession extends ChatNotifier {
     unawaited(_updatesSub?.cancel());
     unawaited(_eventsSub?.cancel());
     unawaited(_usageSub?.cancel());
+    unawaited(_steeredSub?.cancel());
     _usageSub = null;
     final previous = _connection;
     if (previous != null && !identical(previous, connection)) {
       _closeTurn(TurnOutcome.failed);
+      _deferredEnd = null;
       _v1Awaiting.clear();
+      _takeBackWritten();
       _withdraw();
     }
     _connection = connection;
@@ -874,6 +912,9 @@ class ChatSession extends ChatNotifier {
     _eventsSub = connection.events.listen(
       (event) => _onEvent(connection, event),
     );
+    _steeredSub = connection.steered.listen((steered) {
+      if (steered.sessionId == sessionId) _onSteered(steered);
+    });
     _watchUsage(connection);
     notifyListeners();
   }
@@ -889,8 +930,8 @@ class ChatSession extends ChatNotifier {
     _status = ChatStatus.disconnected;
     _closeTurn(TurnOutcome.failed);
     _deferredEnd = null;
-    _unacked.clear();
     _v1Awaiting.clear();
+    _takeBackWritten();
     _withdraw();
   }
 
@@ -900,7 +941,8 @@ class ChatSession extends ChatNotifier {
     unawaited(_updatesSub?.cancel());
     unawaited(_eventsSub?.cancel());
     unawaited(_usageSub?.cancel());
-    _updatesSub = _eventsSub = _usageSub = null;
+    unawaited(_steeredSub?.cancel());
+    _updatesSub = _eventsSub = _usageSub = _steeredSub = null;
     if (_connection != null) {
       _lose();
       notifyListeners();
@@ -1043,6 +1085,7 @@ class ChatSession extends ChatNotifier {
     if (_status == ChatStatus.working) _status = ChatStatus.connected;
     _deferredEnd = null;
     _v1Awaiting.clear();
+    _takeBackWritten();
     final wasHeld = _queueHeld != null;
     // What the agent sends is history, not news.
     _replaying = true;
@@ -1056,6 +1099,12 @@ class ChatSession extends ChatNotifier {
       plan: _plan,
       reportedMode: _reportedMode,
     );
+    final users = _replayUsers = {};
+    for (final message in held.messages) {
+      if (message.role == MessageRole.user) {
+        (users[(message.at, message.text)] ??= Queue()).addLast(message);
+      }
+    }
     void restore() {
       _messages
         ..clear()
@@ -1103,6 +1152,7 @@ class ChatSession extends ChatNotifier {
         rethrow;
       }
       if (!opened.replayed) restore();
+      _unacked.removeWhere((message) => !_messages.contains(message));
       applyOpened(opened);
       // A turn the agent says is still running (someone joined it) has its tools running too.
       if (currentTurn == null) {
@@ -1138,6 +1188,7 @@ class ChatSession extends ChatNotifier {
       opened0 = true;
       return opened;
     } finally {
+      _replayUsers = null;
       _replaying = false;
       _opening = false;
       _keepMode();
@@ -1442,7 +1493,15 @@ class ChatSession extends ChatNotifier {
         : MessageRole.agent;
     final id = update.messageId;
     if (text != null) {
+      final meta = update.raw['_meta'];
+      final sentBy =
+          role == MessageRole.user &&
+              meta is Map &&
+              meta[_clientMetaKey] is String
+          ? shortText(meta[_clientMetaKey], limits)
+          : null;
       ChatMessage? existing;
+      var echoed = false;
       if (id != null) {
         for (final message in _messages) {
           if (message.messageId == id && message.role == role) {
@@ -1451,19 +1510,30 @@ class ChatSession extends ChatNotifier {
           }
         }
       }
-      // A message this chat sent and the agent echoes before it has answered the prompt is the same message.
+      // Match a visible pending prompt once. A full replay has no restored prefix to match.
       if (existing == null && id != null && role == MessageRole.user) {
         final mine = _unacked
-            .where((message) => message.text.trim() == text.trim())
+            .where(
+              (message) =>
+                  message.text.trim() == text.trim() &&
+                  (sentBy == null || message.sentBy == sentBy) &&
+                  _messages.contains(message),
+            )
             .firstOrNull;
         if (mine != null) {
           _unacked.remove(mine);
           mine._messageId = id;
           existing = mine;
+          echoed = true;
         }
       }
+      // Words given to a running turn come back as a message of their own, even right after the one that began it.
+      final given = existing == null && role == MessageRole.user
+          ? _shownBack(text)
+          : null;
       // A v1 chunk carries no message id: it continues the last message of its role.
       if (existing == null &&
+          given == null &&
           id == null &&
           chunk &&
           _messages.isNotEmpty &&
@@ -1472,22 +1542,15 @@ class ChatSession extends ChatNotifier {
           !_unacked.contains(_messages.last)) {
         existing = _messages.last;
       }
-      final meta = update.raw['_meta'];
-      final sentBy =
-          role == MessageRole.user &&
-              meta is Map &&
-              meta[_clientMetaKey] is String
-          ? shortText(meta[_clientMetaKey], limits)
-          : null;
       if (existing != null) {
-        if (chunk) {
+        if (chunk && !echoed) {
           existing._text.append(text);
         } else {
           existing._text.set(text);
         }
         existing._sentBy ??= sentBy;
       } else if (text.isNotEmpty) {
-        _add(_entry(role, text, messageId: id, sentBy: sentBy));
+        _add(_entry(role, text, messageId: id, sentBy: sentBy ?? given?.from));
       }
     }
     // A replayed message carries its attachments as content blocks, which have no text of their own.
@@ -2198,6 +2261,7 @@ class ChatSession extends ChatNotifier {
     if (_status == ChatStatus.working ||
         _delivering ||
         _opening ||
+        _written.isNotEmpty ||
         _queue.isNotEmpty) {
       _enqueue(
         QueuedMessage._(text, attachments, from: from, origin: origin),
@@ -2208,6 +2272,7 @@ class ChatSession extends ChatNotifier {
       if (_status != ChatStatus.working &&
           !_delivering &&
           !_opening &&
+          _written.isEmpty &&
           _queueHeld == null) {
         await sendQueued();
       }
@@ -2230,12 +2295,18 @@ class ChatSession extends ChatNotifier {
     }
   }
 
-  /// Sends [text] ahead of everything queued and ends the running turn to do it: the agent is stopped, then takes this message
-  /// first, and the rest of the queue goes on after it as the turns end. With no turn running it is an ordinary send.
+  /// Gives [text] to the agent ahead of everything queued. With no turn running it is an ordinary send.
   ///
-  /// Completes when the turn has been asked to end, with the message, whose [QueuedMessage.handedOver] says when the agent has
-  /// it (null when it went at once). If the agent cannot be asked, the message is not kept and this throws; one that cannot be
-  /// sent after the turn ended fails [QueuedMessage.handedOver] and is not kept either.
+  /// An agent that takes messages during a turn ([canSteerTurn]) is written to, and the turn goes on: the message is in
+  /// [steering] until the agent says it has it, and the conversation shows it where the agent took it. One it did not take goes
+  /// to the front of the queue.
+  ///
+  /// Any other agent is stopped, then takes this message first, and the rest of the queue goes on after it as the turns end. If
+  /// it cannot be asked to stop, the message is not kept and this throws; one that cannot be sent after the turn ended fails
+  /// [QueuedMessage.handedOver] and is not kept either.
+  ///
+  /// Completes when the message was written or the turn asked to end, with the message, whose [QueuedMessage.handedOver] says
+  /// when the agent has it (null when it went at once).
   Future<QueuedMessage?> steer(
     String text, {
     List<AcpAttachment> attachments = const [],
@@ -2260,6 +2331,16 @@ class ChatSession extends ChatNotifier {
       await send(text, attachments: attachments, from: from);
       return null;
     }
+    if (canSteerTurn) {
+      final message = QueuedMessage._(
+        text,
+        attachments,
+        from: from,
+        origin: origin,
+      );
+      await _write(message);
+      return message;
+    }
     final message = QueuedMessage._(
       text,
       attachments,
@@ -2278,17 +2359,104 @@ class ChatSession extends ChatNotifier {
     return message;
   }
 
-  /// Promotes a message already queued to the front and ends the running turn, as [steer] does.
+  /// Gives the agent a message already queued ahead of the others, as [steer] does.
   Future<void> steerQueued(QueuedMessage message) async {
     if (!_queue.contains(message)) return;
     if (_status != ChatStatus.working) {
       await sendQueued(message);
       return;
     }
+    if (canSteerTurn) {
+      _queue.remove(message);
+      await _write(message);
+      return;
+    }
     _queue
       ..remove(message)
       ..insert(0, message);
     await _steerWith();
+  }
+
+  /// Writes [message] to the running turn. What becomes of it is the agent's to say ([_onSteered]), which may come before the
+  /// answer to this request.
+  Future<void> _write(QueuedMessage message) async {
+    final connection = _connection!;
+    final id =
+        '${_now().microsecondsSinceEpoch.toRadixString(36)}-${_nextSteer++}';
+    _written[id] = message;
+    _unshown.add(message);
+    notifyListeners();
+    try {
+      await connection.steer(
+        sessionId!,
+        id,
+        message._text,
+        attachments: message._attachments,
+      );
+    } catch (error) {
+      // Without an answer it is not known whether the agent was written to: the outcome it names, or the end of the
+      // connection, settles it.
+      if (error is AcpFailure && error.code == null) return;
+      if (_written.remove(id) == null) return;
+      _putBack(message);
+      _writtenSettled();
+      notifyListeners();
+    }
+  }
+
+  void _onSteered(AcpSteered steered) {
+    final message = _written.remove(steered.id);
+    if (message == null) return;
+    if (steered.outcome == AcpSteerOutcome.notTaken) {
+      _putBack(message);
+    } else if (!message._handed.isCompleted) {
+      message._handed.complete();
+    }
+    _writtenSettled();
+    notifyListeners();
+  }
+
+  /// A message the agent did not take goes first in the queue, after those that came back before it.
+  void _putBack(QueuedMessage message) {
+    _unshown.remove(message);
+    message._cameBack = true;
+    final at = _queue.indexWhere((queued) => !queued._cameBack);
+    _queue.insert(at < 0 ? _queue.length : at, message);
+  }
+
+  /// The queue of a turn that ended with messages still on their way goes on once all are settled, unless the agent has begun
+  /// another turn with them, whose end then moves it.
+  void _writtenSettled() {
+    final ended = _deferredEnd;
+    if (_written.isNotEmpty || _delivering || ended == null) return;
+    _deferredEnd = null;
+    if (_status != ChatStatus.working) {
+      _queueAfter(ended.outcome, ended.steered);
+    }
+  }
+
+  /// The agent can no longer say whether it took what was written to it: that waits in the queue for the person.
+  void _takeBackWritten() {
+    _unshown.clear();
+    if (_written.isEmpty) return;
+    final messages = List.of(_written.values);
+    _written.clear();
+    messages.forEach(_putBack);
+    _queueHeld =
+        'the connection ended before the agent said whether it had read the first of them';
+  }
+
+  /// The message written to a turn that [text], a user's message from the agent, begins to show back.
+  QueuedMessage? _shownBack(String text) {
+    final shown = text.trim();
+    if (shown.isEmpty) return null;
+    for (final message in _unshown) {
+      if (message._text.trim().startsWith(shown)) {
+        _unshown.remove(message);
+        return message;
+      }
+    }
+    return null;
   }
 
   Future<void> _steerWith() async {
@@ -2309,8 +2477,8 @@ class ChatSession extends ChatNotifier {
     final steered = _steering;
     _closeTurn(outcome);
     if (_reportsUsage) unawaited(refreshUsage());
-    // A message is on its way: what follows the end of this turn waits until the agent has taken it.
-    if (_delivering) {
+    // A message is on its way: what follows the end of this turn waits until it is known whether the agent has it.
+    if (_delivering || _written.isNotEmpty) {
       _deferredEnd = (outcome: outcome, steered: steered);
       return;
     }
@@ -2560,8 +2728,10 @@ class ChatSession extends ChatNotifier {
     } finally {
       _delivering = false;
       final ended = _deferredEnd;
-      _deferredEnd = null;
-      if (ended != null) _queueAfter(ended.outcome, ended.steered);
+      if (ended != null && _written.isEmpty) {
+        _deferredEnd = null;
+        _queueAfter(ended.outcome, ended.steered);
+      }
     }
   }
 
@@ -2584,6 +2754,9 @@ class ChatSession extends ChatNotifier {
     String? from,
   ) async {
     await _applyPending();
+    if (!identical(_connection, connection) || connection.isClosed) {
+      throw StateError('A connected ACP peer is required');
+    }
     onPrompt?.call(text, attachments);
     final names = [for (final item in attachments) item.name];
     final v1 = connection.protocolVersion == 1;
@@ -2624,7 +2797,10 @@ class ChatSession extends ChatNotifier {
         _dropV1Prompt(force: true);
         _status = ChatStatus.connected;
         _closeTurn(TurnOutcome.failed);
-      } else if (local != null && _unacked.remove(local)) {
+      } else if (local != null &&
+          identical(_connection, connection) &&
+          !connection.isClosed &&
+          _unacked.remove(local)) {
         _messages.remove(local);
       }
       notifyListeners();
@@ -2677,7 +2853,7 @@ class ChatSession extends ChatNotifier {
       rollback();
       rethrow;
     }
-    if (local != null && _unacked.remove(local) && messageId != null) {
+    if (local != null && messageId != null && _unacked.remove(local)) {
       final other = _messages
           .where(
             (m) =>
@@ -2758,7 +2934,8 @@ class ChatSession extends ChatNotifier {
     unawaited(_updatesSub?.cancel());
     unawaited(_eventsSub?.cancel());
     unawaited(_usageSub?.cancel());
-    _updatesSub = _eventsSub = _usageSub = null;
+    unawaited(_steeredSub?.cancel());
+    _updatesSub = _eventsSub = _usageSub = _steeredSub = null;
     _connection = null;
     // What is still asked is withdrawn, so the agent is not left waiting on a conversation that is gone.
     _withdraw();
