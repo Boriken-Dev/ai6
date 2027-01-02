@@ -254,6 +254,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - A change of a charge's record is worked out before the database's turn is taken, so a Station far from the
   database no longer makes every other writer wait for it.
+- A Mission that waits for a long reason, such as several routes with no room, has that reason on its timeline,
+  cut to fit; the event was dropped before.
 - **A Station far from the database no longer holds the others up when it checks in.** It held every other write of the Registry
   until its whole record had arrived, and the gateway could drop its links to the Stations meanwhile.
 - **A Mission run by Codex, or by any Agent Client Protocol agent, has its final report.** These only say that a turn is over, so the Mission ended with no final report, waited for a check nobody could make, and a review by such an Agent was never read. The last message the Agent streamed is now its report.

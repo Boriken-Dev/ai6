@@ -357,6 +357,12 @@ pub(super) fn repost_unqualified_all(state: &DaemonState) {
     }
 }
 
+/// `reason` cut to what the timeline keeps of a detail. The Mission and the log have it whole.
+fn timeline_reason(state: &DaemonState, reason: &str) -> String {
+    let room = state.intake.limits().timeline.text_bytes.or_max();
+    super::recovery::timeline_text(reason, room)
+}
+
 fn tell(state: &DaemonState, mission: &Mission, action: &str, reason: String) {
     let mission_id = mission.mission_id.as_str();
     tracing::info!("Mission {mission_id:?} {action}: {reason}");
@@ -366,7 +372,7 @@ fn tell(state: &DaemonState, mission: &Mission, action: &str, reason: String) {
     let event = TimelineEvent::new("mission", action, operation, state.clock.now() as f64)
         .station(state.station_id.clone())
         .mission(mission_id)
-        .detail(TimelineDetailKey::Reason, reason);
+        .detail(TimelineDetailKey::Reason, timeline_reason(state, &reason));
     if let Err(error) = state.intake.record_event(&event) {
         tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
     }
@@ -388,7 +394,7 @@ pub(super) fn note_waiting(state: &DaemonState, mission: &Mission, reason: Optio
     let event = TimelineEvent::new("mission", "waiting", operation, state.clock.now() as f64)
         .station(state.station_id.clone())
         .mission(mission_id)
-        .detail(TimelineDetailKey::Reason, reason);
+        .detail(TimelineDetailKey::Reason, timeline_reason(state, &reason));
     if let Err(error) = state.intake.record_event(&event) {
         tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
     }
@@ -693,6 +699,22 @@ mod tests {
         assert!(policy.workdir_only && !policy.checkout);
         assert_eq!(state.roster.parent("G"), Some("P"));
         assert!(resolve_brief_assignment(&state, &brief("case-officer", None)).is_ok());
+    }
+
+    #[test]
+    fn a_long_reason_to_wait_is_on_the_timeline_cut_and_on_the_mission_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", RETIRING);
+        let mission = || state.missions.lock().unwrap().get("mission-1").cloned();
+        let room = state.intake.limits().timeline.text_bytes.or_max();
+        let reason = format!("no route has room: {}", "x".repeat(room));
+        super::note_waiting(&state, &mission().unwrap(), Some(reason.clone()));
+        assert_eq!(mission().unwrap().waiting, Some(reason.clone()));
+        let events = state.intake.timeline_events("G").unwrap();
+        let waiting: Vec<_> = events.iter().filter(|e| e.action == "waiting").collect();
+        assert_eq!(waiting.len(), 1);
+        let kept = &waiting[0].detail[crate::TimelineDetailKey::Reason];
+        assert_eq!(*kept, reason[..room]);
     }
 
     #[test]
